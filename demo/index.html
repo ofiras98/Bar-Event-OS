@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>אורקסטרה, דמו</title>
+<meta name="claude:search" content="Interactive Hebrew demo of a management app for bars and live events: calendar, event control room, cash counting, purchasing, stock, invoices and profit reports. All names and numbers are invented. A person can switch between staff roles and try every screen. Changes stay in their own browser.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css">
+<style>
+:root{color-scheme:light}
+#demo{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:8px 16px;background:#5fd9c2;color:#0c2136;font-size:14px}
+#demo[hidden]{display:none}#demo b{flex:1 1 auto}#demo select,#demo button{min-height:40px;font:inherit;color:inherit;background:#fff;border:1px solid #0c2136;border-radius:8px;padding:0 10px}
+#demo label{display:flex;gap:8px;align-items:center}
+#wait{min-height:90vh;display:grid;place-content:center;gap:14px;text-align:center;padding:24px}#wait h1{margin:0}#wait p{margin:0}#wait div{height:8px;width:min(320px,80vw);background:#d5dee6;border-radius:8px;overflow:hidden}#wait i{display:block;height:100%;width:3%;background:#00796b}
+.demo-note{position:fixed;inset-inline:16px;bottom:84px;margin:auto;max-width:420px;padding:12px 16px;background:#102a43;color:#fff;border-radius:10px;z-index:99;text-align:center}
+@media print{#demo{display:none}}
+</style>
+</head>
+<body>
+<div id="demo" hidden><b>דמו. כל השמות והסכומים בדויים.</b><label for="who">להיכנס בתור <select id="who"></select></label><button id="again" type="button">להתחיל מחדש</button></div>
+<div id="wait"><h1>אורקסטרה</h1><p>טוען את הדמו…</p><div><i></i></div></div>
+<div id="app"></div><div id="layer"></div><div id="toasts" role="status" aria-live="polite"></div><div id="print"></div>
+<script src="sqlite.js" defer></script>
+<script src="demo.js" defer></script>
+</body>
+</html>

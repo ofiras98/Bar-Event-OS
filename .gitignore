@@ -5,3 +5,6 @@ data/
 .wrangler/
 data-demo/
 .wrangler.deploy.toml
+demo/dist/
+demo/node_modules/
+demo/package-lock.json
