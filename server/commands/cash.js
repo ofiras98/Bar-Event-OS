@@ -1,7 +1,7 @@
 import { need, fail, uid } from '../tx.js';
 import { str, int } from './org.js';
 import { assertMonthOpen } from './events.js';
-import { zTotals, countTotal, centralSplit, applyAgorotPolicy, envelopes, sum, normDoc, DENOMS } from '../../public/shared/calc.js';
+import { zTotals, countTotal, centralSplit, wholeIls, envelopes, sum, normDoc, DENOMS } from '../../public/shared/calc.js';
 import { ils, addDays } from '../../public/shared/calc.js';
 
 async function open(tx, id) { const s = await tx.must(id, 'cashSession', 'ספירת הקופה'); need(s.data.status === 'open', 'הספירה כבר חתומה. תיקון נעשה בפתיחה מחדש מאושרת.', 'sealed'); return s; }
@@ -37,20 +37,18 @@ export function closingOf(session, zs, counts, central, business) {
     const shared = rows.some(r => r.stations.some(s => st.includes(s)) && !r.stations.every(s => st.includes(s)));
     const move = sum(d.transfers || [], x => (x.to === u.id ? x.amount : 0) - (x.from === u.id ? x.amount : 0)), paid = sum(d.payouts || [], x => (x.unitId === u.id ? x.amount : 0));
     const opening = d.opening?.[u.id] || 0, expected = shared || !own.length ? null : sum(own, r => r.cashSales) + opening + move - paid;
-    const diff = ct?.complete && expected != null ? ct.total - expected : null, g = d.gaps?.[u.id];
+    const exactDiff = ct?.complete && expected != null ? ct.total - expected : null, diff = exactDiff == null ? null : wholeIls(exactDiff), g = d.gaps?.[u.id];
     if (!ct) issues.push(`חסרה ספירה: ${u.name}`); else if (!ct.complete) issues.push(`הספירה לא הושלמה: ${u.name} (${ct.missing} ערכים ריקים)`);
     if (diff && !g?.note) issues.push(`פער של ${ils(diff)} ב${u.name} ללא הסבר`);
-    return { ...u, opening, expected, counted: ct?.complete ? ct.total : null, diff, handling: g?.handling || 'inside', note: g?.note || '' };
+    return { ...u, opening, expected, counted: ct?.complete ? ct.total : null, diff, exactDiff, handling: g?.handling || 'inside', note: g?.note || '' };
   });
   const cen = central ? countTotal(central.data.count, d.packs) : null;
   if (!cen) issues.push('חסרה ספירה מרכזית'); else if (!cen.complete) issues.push(`הספירה המרכזית לא הושלמה (${cen.missing} ערכים ריקים)`);
   let split = null, env = null;
   if (cen?.complete) {
-    split = centralSplit({ central: cen.total, netCash: t.netCash, creditTip: t.creditTip, tipPaid: sum(d.payouts || [], x => x.amount), opening: sum(drawers, u => u.opening), gapInside: sum(drawers, u => (u.handling === 'envelope' && u.diff > 0 ? 0 : u.diff)) });
-    if (split.residual < 0) { if (d.tipNote) warn.push('יתרת טיפ שלילית שמורה לבירור'); else issues.push(`יתרת טיפ שלילית של ${ils(split.residual)} דורשת הסבר`); }
-    split = applyAgorotPolicy(split, business.data.agorotPolicy);
-    if (split.odd) issues.push('הסכומים כוללים אגורות. צריך לאשר מדיניות אגורות בהגדרות.');
-    else if (split.residual >= 0 && split.deposit >= 0) { env = envelopes(cen.units, split.deposit, split.tips); if (!env) issues.push('אי אפשר להרכיב את המעטפות מהשטרות שנספרו. צריך לפרוט.'); }
+    split = centralSplit({ central: cen.total, netCash: t.netCash, creditTip: t.creditTip, tipPaid: sum(d.payouts || [], x => x.amount), opening: sum(drawers, u => u.opening), gapInside: sum(drawers, u => (u.handling === 'envelope' && u.diff > 0 ? 0 : u.exactDiff)) });
+    if (split.cashTip < 0) warn.push(`טיפ מזומן שלילי נרשם: ${ils(split.cashTip)}`);
+    if (split.deposit >= 0) { env = envelopes(cen.units, split.deposit, split.tipEnvelope); if (!env) issues.push('אי אפשר להרכיב את המעטפות מהשטרות שנספרו. צריך לפרוט.'); }
   }
   const bars = [...new Set(rows.map(r => r.barId))].map(b => { const x = rows.filter(r => r.barId === b); return { barId: b, cashSales: sum(x, r => r.cashSales), credit: sum(x, r => r.credit), revenue: sum(x, r => r.revenue), netCash: sum(x, r => r.netCash), creditTip: sum(x, r => r.creditTip) }; });
   return { ready: !issues.length, issues, warn, rows, bars, drawers, central: cen?.complete ? cen.total : null, centralUnits: cen?.units || null, ...t, split, envelopes: env };
@@ -83,7 +81,6 @@ export const cash = {
     if (p.transfer) { const amount = int(p.transfer.amount, 'סכום', { min: 1 }); need(p.transfer.from !== p.transfer.to && [p.transfer.from, p.transfer.to].every(u => d.units.some(x => x.id === u)), 'צריך מקור ויעד שונים'); n.transfers = [...d.transfers, { from: p.transfer.from, to: p.transfer.to, amount, by: a.id, at: tx.now }]; }
     if (p.payout) { need(str(p.payout.reference), 'תשלום טיפ מוקדם דורש אסמכתה'); n.payouts = [...d.payouts, { unitId: p.payout.unitId, amount: int(p.payout.amount, 'סכום', { min: 1 }), reference: str(p.payout.reference), by: a.id, at: tx.now }]; }
     if (p.gap) { need(str(p.gap.note), 'צריך להסביר את הפער'); n.gaps = { ...d.gaps, [p.gap.unitId]: { note: str(p.gap.note), handling: p.gap.handling === 'envelope' ? 'envelope' : 'inside', by: a.id, at: tx.now } }; }
-    if ('tipNote' in p) n.tipNote = str(p.tipNote);
     tx.set(s, n, { reason: str(p.reason) });
   },
   async 'z.save'(tx, p, a) {

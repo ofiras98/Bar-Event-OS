@@ -55,23 +55,13 @@ export function countTotal(count, packs = [], denoms = DENOMS) {
   return { total, missing, complete: missing === 0, units };
 }
 // Central count decides. Drawer differences left inside the cash are separated from the tip.
+// Envelopes hold whole shekels: under 50 agorot rounds down, 50 and over rounds up. The sources keep their exact value.
+export const wholeIls = ag => Math.sign(ag) * Math.round(Math.abs(ag) / 100) * 100 || 0;
+// A negative tip balance is recorded as it is. The deposit stays full, the tip envelope is never below zero, and the float carries the rest.
 export function centralSplit({ central, netCash, creditTip, tipPaid = 0, opening, gapInside = 0 }) {
-  const tipDue = creditTip - tipPaid;
-  const residual = central - netCash - tipDue - opening - gapInside;
-  const cashTip = Math.max(0, residual);
-  const unresolved = Math.min(0, residual) + gapInside;
-  return { deposit: netCash, creditTipDue: tipDue, cashTip, tips: tipDue + cashTip, float: opening, unresolved, residual };
-}
-export function applyAgorotPolicy(split, policy, unit = 100) {
-  const odd = split.deposit % unit !== 0 || split.tips % unit !== 0;
-  if (!odd) return { ...split, rounding: 0, odd: false };
-  if (policy !== 'deposit-down' && policy !== 'deposit-up') return { ...split, rounding: null, odd: true };
-  const deposit = policy === 'deposit-down' ? Math.floor(split.deposit / unit) * unit : Math.ceil(split.deposit / unit) * unit;
-  const moved = split.deposit - deposit;
-  let tips = split.tips + moved;
-  const tipsRound = Math.floor(tips / unit) * unit;
-  const left = tips - tipsRound;
-  return { ...split, deposit, tips: tipsRound, rounding: moved, leftover: left, odd: false, sourceDeposit: split.deposit, sourceTips: split.tips };
+  const tipDue = creditTip - tipPaid, exact = central - netCash - tipDue - opening - gapInside;
+  const deposit = wholeIls(netCash), tips = wholeIls(tipDue + exact);
+  return { deposit, creditTipDue: wholeIls(tipDue), cashTip: wholeIls(exact), tips, tipEnvelope: Math.max(0, tips), float: opening + Math.min(0, tips), unresolved: wholeIls(gapInside), rounding: Math.round(netCash + tipDue + exact - deposit - tips), sourceDeposit: netCash, sourceTips: tipDue + exact };
 }
 // Exact bounded change, preferring large notes.
 export function compose(amount, avail, order = DENOMS) {
@@ -169,6 +159,11 @@ export function expenseFor(rule, { sales = 0, payers = 0, showsInMonth = 1 }) {
   if (rule.method === 'guest') return rule.amount * payers;
   if (rule.method === 'monthly') return showsInMonth ? Math.round(rule.amount / showsInMonth) : rule.amount;
   return 0;
+}
+// A percentage agreement is always worked out on both bases. `basis` picks the one that is charged.
+export function percentBoth(rule, sales, vat) {
+  const net = exVat(sales, vat), gross = { sales, amount: expenseFor(rule, { sales }) }, before = { sales: net, amount: expenseFor(rule, { sales: net }) };
+  return { percent: rule.percent, basis: rule.basis === 'net' ? 'net' : 'gross', gross, net: before };
 }
 export const dealCharge = ({ payers, price, extras = [] }) => payers * price + sum(extras, x => Math.round(x.qty * x.price));
 export const ils = (ag, dec) => (ag == null ? '—' : (ag < 0 ? '\u2212' : '') + '₪' + (Math.abs(ag) / 100).toLocaleString('en-US', { minimumFractionDigits: dec ?? (ag % 100 ? 2 : 0), maximumFractionDigits: 2 }));

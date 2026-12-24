@@ -16,7 +16,7 @@ export async function createBusiness(tx, account, p) {
   need(str(p.name), 'צריך למלא שם עסק');
   const biz = tx.biz, owner = uid('mem');
   tx.actor = owner;
-  tx.put('business', biz, { name: str(p.name), currency: 'ILS', tz: 'Asia/Jerusalem', vat: 18, require2fa: false, agorotPolicy: null, alerts: { foodCost: 22, labor: 15 }, benefitBasis: 'received' });
+  tx.put('business', biz, { name: str(p.name), currency: 'ILS', tz: 'Asia/Jerusalem', vat: 18, require2fa: false, alerts: { foodCost: 22, labor: 15 }, benefitBasis: 'received' });
   for (const [k, r] of Object.entries(DEFAULT_ROLES)) tx.put('role', 'role_' + k, { ...r });
   tx.put('member', owner, { name: account.name, email: account.email, role: 'role_owner', status: 'active', venues: [], bars: [], account: account.id });
   tx.extra.push(['INSERT INTO member_index(biz,member,email,account) VALUES(?,?,?,?)', [biz, owner, account.email, account.id]]);
@@ -51,7 +51,6 @@ export const org = {
     if ('name' in p) { need(str(p.name), 'צריך למלא שם עסק'); n.name = str(p.name); }
     if ('vat' in p) { need(p.vat >= 0 && p.vat < 100, 'שיעור מע״מ לא תקין'); n.vat = Number(p.vat); }
     if ('require2fa' in p) { need(!p.require2fa || a.mfa, 'קודם צריך להפעיל אימות דו־שלבי בחשבון שלך'); n.require2fa = !!p.require2fa; }
-    if ('agorotPolicy' in p) { need([null, 'deposit-down', 'deposit-up'].includes(p.agorotPolicy || null), 'מדיניות לא מוכרת'); n.agorotPolicy = p.agorotPolicy || null; }
     if (p.alerts) n.alerts = { foodCost: Number(p.alerts.foodCost) || null, labor: Number(p.alerts.labor) || null };
     tx.set(b, n, { reason: str(p.reason) });
   },
