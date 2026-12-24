@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/node.js",
     "demo": "node --disable-warning=ExperimentalWarning scripts/seed.js",
+    "deploy": "node scripts/deploy.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "restore": "node --disable-warning=ExperimentalWarning scripts/restore.js"
   }

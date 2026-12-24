@@ -18,13 +18,17 @@
 
 ## העלאה ל־Cloudflare
 
-    npx wrangler d1 create orchestra          # להעתיק את המזהה ל־wrangler.toml
-    npx wrangler r2 bucket create orchestra-backups
-    npx wrangler d1 migrations apply orchestra --remote
-    npx wrangler secret put BACKUP_KEY        # מחרוזת אקראית ארוכה, לשמור גם מחוץ ל־Cloudflare
-    npx wrangler deploy
+צריך חשבון עם Workers Paid ו־R2 פעיל. במסלול החינמי הכניסה עם סיסמה ופעולות כבדות עלולות לעבור את מגבלות המעבד והשאילתות.
 
-ההרשמה פתוחה: כל אדם יכול לפתוח חשבון ועסק משלו. גישה לעסק קיים דורשת פרופיל מוכן ואישור של בעל העסק.
+    export CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=...
+    npm run deploy
+
+הפקודה יוצרת את המסד ואת אחסון הגיבויים אם חסרים, מעדכנת את מבנה המסד ומעלה את האפליקציה. אפשר להריץ אותה שוב בכל עדכון.
+
+אחרי ההעלאה הראשונה מגדירים בלוח הבקרה, תחת Settings ← Variables and Secrets, שני ערכים מסוג Secret:
+
+- `OWNER_EMAIL`: הדוא״ל של בעל העסק. רק הוא, ומי שקיבל פרופיל בצוות, יכולים להירשם.
+- `BACKUP_KEY`: מחרוזת אקראית ארוכה. **לשמור עותק מחוץ ל־Cloudflare. בלעדיה אי אפשר לשחזר.**
 
 ## שחזור
 

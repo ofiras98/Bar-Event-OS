@@ -42,11 +42,13 @@ async function open(db, account, mfa) {
   await db.batch([['INSERT INTO sessions(token,account,mfa,created,expires) VALUES(?,?,?,?,?)', [await sha256(token), account, mfa ? 1 : 0, now.toISOString(), new Date(now.getTime() + 14 * 864e5).toISOString()]]]);
   return token;
 }
-export async function signup(db, { email, name, password }) {
+// On a public address only the owner's email, or an email a manager already prepared a profile for, may open an account.
+export async function signup(db, { email, name, password }, gate) {
   email = normEmail(email);
   need(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email), 'כתובת הדוא״ל אינה תקינה');
   need(String(name || '').trim(), 'צריך למלא שם');
   need(String(password || '').length >= 10, 'הסיסמה צריכה לכלול לפחות 10 תווים');
+  if (gate && email !== normEmail(gate.owner) && !(await db.all('SELECT 1 FROM member_index WHERE email=? AND account IS NULL LIMIT 1', [email])).length) throw new Err('invite', 'ההרשמה בהזמנה בלבד. צריך לבקש ממנהל העסק להוסיף את הדוא״ל הזה לצוות.', 403);
   const id = uid('acc');
   try { await db.batch([['INSERT INTO accounts(id,email,name,pass,created) VALUES(?,?,?,?,?)', [id, email, name.trim(), await hashPass(password), new Date().toISOString()]]]); }
   catch { throw new Err('exists', 'כבר יש חשבון עם הדוא״ל הזה. אפשר להיכנס.', 409); }

@@ -4,3 +4,4 @@ data/
 .dev.vars
 .wrangler/
 data-demo/
+.wrangler.deploy.toml

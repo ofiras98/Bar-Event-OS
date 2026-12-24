@@ -67,7 +67,7 @@ export async function handle(req, env) {
     let body = null;
     if (req.method === 'POST') { if (req.headers.get('x-orchestra') !== '1' || !/^application\/json/.test(req.headers.get('content-type') || '')) throw new Err('origin', 'בקשה לא תקינה', 400); if (Number(req.headers.get('content-length')) > 3e6) throw new Err('size', 'הבקשה גדולה מדי', 413); const raw = await req.text(); if (raw.length > 3e6) throw new Err('size', 'הבקשה גדולה מדי', 413); try { body = JSON.parse(raw); } catch { throw new Err('json', 'בקשה לא תקינה', 400); } } else if (req.method !== 'GET') throw new Err('method', 'לא נתמך', 405);
     if (path === '/api/health') { await db.all('SELECT 1'); return json({ ok: true }); }
-    if (path === '/api/auth/signup' && body) return json({ ok: true }, 200, { 'set-cookie': cookie(req, await auth.signup(db, body), 14 * 86400) });
+    if (path === '/api/auth/signup' && body) return json({ ok: true }, 200, { 'set-cookie': cookie(req, await auth.signup(db, body, env.gate), 14 * 86400) });
     if (path === '/api/auth/login' && body) return json({ ok: true }, 200, { 'set-cookie': cookie(req, await auth.login(db, body), 14 * 86400) });
     const s = await auth.sessionOf(db, tokenOf(req)); if (!s) throw new Err('auth', 'צריך להיכנס מחדש', 401);
     if (path === '/api/me') return json(await me(db, s));
