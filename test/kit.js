@@ -4,10 +4,12 @@ import { DENOMS, addDays } from '../public/shared/calc.js';
 import { today } from '../server/access.js';
 export const DAY = today('Asia/Jerusalem');
 let n = 0;
+// ORC_URL=http://localhost:8787 runs the same tests over HTTP against a running server or Worker (test environments only).
+const type_ = b => b?.type;
 export async function env(latency = 0) { const m = new Map(); return { db: await nodeDb(':memory:', { latency }), store: { put: async (k, v) => m.set(k, v), get: async k => m.get(k) }, blobs: m, backupKey: 'test-key', emptyDb: () => nodeDb(':memory:') }; }
 export class Client {
   constructor(e) { this.e = e; }
-  async raw(method, path, body) { const r = await handle(new Request('http://t' + path, { method, headers: { cookie: this.cookie || '', 'x-orchestra': '1', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }), this.e); const c = r.headers.get('set-cookie'); if (c) this.cookie = c.split(';')[0]; const ct = r.headers.get('content-type'); return { status: r.status, body: ct?.includes('json') ? await r.json() : new Uint8Array(await r.arrayBuffer()) }; }
+  async raw(method, path, body) { const U = process.env.ORC_URL; if (U && body?.email) body = { ...body, email: (this.e.tag ||= Math.random().toString(36).slice(2, 9)) + body.email }; if (U && type_(body) === 'member.save') body = { ...body, payload: { ...body.payload, email: this.e.tag + body.payload.email } }; const r = await (U ? fetch : q => handle(q, this.e))(new Request((U || 'http://t') + path, { method, headers: { cookie: this.cookie || '', 'x-orchestra': '1', 'content-type': 'application/json' }, body: body && JSON.stringify(body) })); const c = r.headers.get('set-cookie'); if (c) this.cookie = c.split(';')[0]; const ct = r.headers.get('content-type'); return { status: r.status, body: ct?.includes('json') ? await r.json() : new Uint8Array(await r.arrayBuffer()) }; }
   async signup(email, name = email) { const r = await this.raw('POST', '/api/auth/signup', { email, name, password: 'correct-horse-9' }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); return this; }
   async try(type, payload, requestId = 'r' + ++n) { const r = await this.raw('POST', '/api/cmd', { requestId, businessId: this.biz, type, payload }); return r.status === 200 ? r.body : { error: r.body.error, status: r.status }; }
   async do(type, payload, rid) { const r = await this.try(type, payload, rid); if (r.error) throw new Error(`${type}: ${r.error.code} ${r.error.message} ${JSON.stringify(r.error.details || '')}`); return r; }
