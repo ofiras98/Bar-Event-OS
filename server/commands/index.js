@@ -3,4 +3,5 @@ import { events } from './events.js';
 import { cash } from './cash.js';
 import { trade } from './trade.js';
 import { admin } from './admin.js';
-export const COMMANDS = { ...org, ...events, ...cash, ...trade, ...admin };
+import { prep } from './prep.js';
+export const COMMANDS = { ...org, ...events, ...cash, ...trade, ...prep, ...admin };

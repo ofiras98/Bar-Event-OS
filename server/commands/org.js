@@ -1,16 +1,20 @@
 import { need, fail, uid, Err } from '../tx.js';
 import { memberCan } from '../access.js';
 import { DEFAULT_ROLES, PERMS } from '../../public/shared/perms.js';
-import { DENOMS } from '../../public/shared/calc.js';
+import { DENOMS, PACKS, STRENGTH } from '../../public/shared/calc.js';
 export const str = (v, max = 400) => String(v ?? '').trim().slice(0, max);
 export const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !Number.isNaN(Date.parse(d));
 export const int = (v, label, { min = 0, opt } = {}) => {
   if (v === '' || v == null) { if (opt) return null; fail('invalid', `חסר ערך: ${label}`); }
   const n = Number(v); need(Number.isSafeInteger(n) && n >= min, `ערך לא תקין: ${label}`); return n;
 };
+export const weight = w => ([1, 3, 5].includes(Number(w)) ? Number(w) : 1);
+// Sub-tasks are typed as one line each and kept as records with their own tick.
+export const subs = v => (Array.isArray(v) ? v : String(v || '').split('\n')).map(s => (typeof s === 'object' ? { id: s.id || uid('sb'), title: str(s.title, 160), done: false } : { id: uid('sb'), title: str(s, 160), done: false })).filter(s => s.title).slice(0, 40);
+export const RATE_Q = ['מוכנות הברים בפתיחה', 'מהירות השירות והתורים', 'כמות הברמנים מול הקהל', 'סחורה: האם הספיקה', 'פריטה וקופות', 'תקינות הציוד', 'עבודת הצוות', 'שיתוף הפעולה עם ההפקה', 'הערב בסך הכול'];
+export const JOBS = ['אחראי משמרת', 'אחראי בר', 'ברמן', 'בר־בק', 'ראנר', 'קופאי', 'מחסנאי', 'גיבוי'];
 export const names = tx => async id => (await tx.get(id))?.data.name;
 export const DEFAULT_BRIEF = { show: ['לוח זמנים ופתיחת דלתות', 'חלוקת ברים ואחראים', 'מחירון ומבצעים', 'בטיחות ומכירה לקטינים'], business: ['פרטי הלקוח ואיש הקשר', 'חבילה ותוספות', 'זמני הגשה'], private: ['פרטי המזמין', 'סוג הבר', 'סיום ופינוי'], setup: ['רשימת הקמה'], meeting: [] };
-const PACKS = [{ id: 'cup1000', denom: 1000, units: 50, label: 'כוס ₪10' }, { id: 'cup500', denom: 500, units: 50, label: 'כוס ₪5' }, { id: 'cup100', denom: 100, units: 50, label: 'כוס ₪1' }];
 
 export async function createBusiness(tx, account, p) {
   need(str(p.name), 'צריך למלא שם עסק');
@@ -21,6 +25,8 @@ export async function createBusiness(tx, account, p) {
   tx.put('member', owner, { name: account.name, email: account.email, role: 'role_owner', status: 'active', venues: [], bars: [], account: account.id });
   tx.extra.push(['INSERT INTO member_index(biz,member,email,account) VALUES(?,?,?,?)', [biz, owner, account.email, account.id]]);
   for (const [k, s] of Object.entries(DEFAULT_BRIEF)) tx.put('template', 'tpl_brief_' + k, { kind: 'brief', activity: k, sections: s.map((t, i) => ({ id: 's' + i, title: t, text: '' })) });
+  tx.put('template', 'tpl_summary', { kind: 'summary', activity: null, name: 'שאלות סיכום', sections: RATE_Q.map((t, i) => ({ id: 'q' + i, title: t, text: '' })), tasks: [] });
+  for (const [i, name] of JOBS.entries()) tx.put('job', 'job_' + i, { name, rate: null, bar: ['אחראי בר', 'ברמן', 'בר־בק', 'קופאי'].includes(name), key: name === 'ברמן' ? 'bartender' : null, order: i, status: 'on' });
   return { id: biz };
 }
 const active = r => r && r.data.status !== 'off';
@@ -33,10 +39,10 @@ async function saveVenue(tx, p, a) {
   await tx.must(p.companyId, 'company', 'החברה');
   need(str(p.name), 'צריך למלא שם לוקיישן');
   need(['station', 'shop', 'none'].includes(p.cashMethod), 'צריך לבחור שיטת ספירה');
-  const packs = (p.packs || old?.data.packs || PACKS).map(x => ({ id: str(x.id, 30) || uid('pk'), denom: int(x.denom, 'ערך אריזה'), units: int(x.units, 'יחידות באריזה', { min: 1 }), label: str(x.label, 60) }));
+  const packs = (p.packs || old?.data.packs || PACKS).map(x => ({ id: str(x.id, 30) || uid('pk'), denom: int(x.denom, 'ערך אריזה'), units: int(x.units, 'יחידות באריזה', { min: 1 }), label: str(x.label, 60), kind: x.kind === 'roll' || /שרוול/.test(x.label) ? 'roll' : 'cup' }));
   for (const k of packs) { need(DENOMS.includes(k.denom), 'ערך אריזה לא מוכר'); need(k.denom !== 200, 'מטבעות ₪2 נספרים בבודדים בלבד'); }
   const float = {}; for (const [d, n] of Object.entries(p.floatPer || old?.data.floatPer || {})) if (n) { need(DENOMS.includes(Number(d)), 'ערך לא מוכר'); float[d] = int(n, 'הרכב פריטה'); }
-  const data = { name: str(p.name), companyId: p.companyId, kind: p.kind === 'temp' ? 'temp' : 'fixed', address: str(p.address), hours: str(p.hours), cashMethod: p.cashMethod, tipDeducted: p.tipDeducted !== false,
+  const data = { name: str(p.name), companyId: p.companyId, kind: p.kind === 'temp' ? 'temp' : 'fixed', address: str(p.address), hours: str(p.hours), cashMethod: p.cashMethod, tipDeducted: p.tipDeducted !== false, tipMode: p.tipMode || old?.data.tipMode || 'separate',
     packs, floatPer: float, floatTarget: int(p.floatTarget ?? old?.data.floatTarget ?? 0, 'יעד קופות'), color: str(p.color, 20) || '#00796b', from: p.from || null, to: p.to || null, countMode: p.countMode || 'full', status: old?.data.status || 'on', managers: p.managers || old?.data.managers || [] };
   const id = old?.id || uid('ven');
   tx.put('venue', id, data, { venue: id, company: p.companyId, prev: old });
@@ -51,6 +57,7 @@ export const org = {
     if ('name' in p) { need(str(p.name), 'צריך למלא שם עסק'); n.name = str(p.name); }
     if ('vat' in p) { need(p.vat >= 0 && p.vat < 100, 'שיעור מע״מ לא תקין'); n.vat = Number(p.vat); }
     if ('require2fa' in p) { need(!p.require2fa || a.mfa, 'קודם צריך להפעיל אימות דו־שלבי בחשבון שלך'); n.require2fa = !!p.require2fa; }
+    if (p.strength) n.strength = Object.fromEntries(Object.keys(STRENGTH).map(k => { const x = p.strength[k] || {}, ratio = Number(x.ratio), factor = Number(x.factor); need(Number.isSafeInteger(ratio) && ratio > 0 && factor > 0 && factor <= 5, 'ערכי עוצמת האירוע לא תקינים'); return [k, { ratio, factor }]; }));
     if (p.alerts) n.alerts = { foodCost: Number(p.alerts.foodCost) || null, labor: Number(p.alerts.labor) || null };
     tx.set(b, n, { reason: str(p.reason) });
   },
@@ -87,11 +94,11 @@ export const org = {
     const old = p.id ? await tx.must(p.id, 'bar', 'הבר') : null; if (old) tx.expect(old, p.baseRev);
     const v = await venueOf(tx, old ? old.parent : p.venueId);
     need(str(p.name), 'צריך למלא שם בר');
-    const st = (p.stations || []).map(s => ({ id: s.id || uid('st'), name: str(s.name, 60), terminal: str(s.terminal, 40), drawer: str(s.drawer, 40) || null }));
+    const st = (p.stations || []).map(s => ({ id: s.id || uid('st'), name: str(s.name, 60), terminal: str(s.terminal, 40), drawer: str(s.drawer, 40) || null, shop: str(s.shop, 40) || null }));
     need(st.every(s => s.name), 'לכל עמדה צריך שם');
     const id = old?.id || uid('bar');
-    tx.put('bar', id, { name: str(p.name), status: p.status === 'off' ? 'off' : 'on', min: int(p.min || 0, 'מינימום צוות'), capacity: int(p.capacity || 0, 'קיבולת'), registers: int(p.registers || st.length, 'קופות'), stations: st,
-      checklist: (p.checklist || old?.data.checklist || []).map(c => ({ id: c.id || uid('ck'), title: str(c.title, 120), kind: c.kind === 'stock' ? 'stock' : 'check', productId: c.productId || null, target: c.kind === 'stock' ? Number(c.target) : null, sub: c.sub || [], photo: !!c.photo })) },
+    tx.put('bar', id, { name: str(p.name), kind: str(p.kind ?? old?.data.kind, 40), status: p.status === 'off' ? 'off' : 'on', min: int(p.min || 0, 'מינימום צוות'), capacity: int(p.capacity || 0, 'קיבולת'), registers: int(p.registers || st.length, 'קופות'), stations: st,
+      checklist: (p.checklist || old?.data.checklist || []).map(c => ({ id: c.id || uid('ck'), title: str(c.title, 120), kind: c.kind === 'stock' ? 'stock' : 'check', productId: c.productId || null, target: c.kind === 'stock' ? Number(c.target) : null, sub: subs(c.sub), weight: weight(c.weight), photo: !!c.photo })) },
       { venue: v.id, company: v.company, parent: v.id, prev: old });
     return { id };
   },
@@ -109,6 +116,13 @@ export const org = {
     const id = old?.id || uid('tpl');
     tx.put('template', id, { kind: old?.data.kind || str(p.kind, 20) || 'brief', activity: old?.data.activity || str(p.activity, 30), name: str(p.name), sections: (p.sections || []).map(s => ({ id: s.id || uid('s'), title: str(s.title, 120), text: str(s.text, 2000) })), tasks: (p.tasks || old?.data.tasks || []).map(t => str(t, 200)).filter(Boolean) }, { prev: old });
     return { id };
+  },
+  // Positions in the staff plan, with one hourly cost each. The cost is visible only to people who may see pay.
+  async 'job.save'(tx, p, a) {
+    a.require('structure'); const old = p.id ? await tx.must(p.id, 'job', 'התפקיד') : null; if (old) tx.expect(old, p.baseRev); need(str(p.name), 'צריך למלא שם תפקיד');
+    need(!(await tx.list('job')).some(j => j.id !== old?.id && j.data.status === 'on' && j.data.name === str(p.name, 60)), 'כבר קיים תפקיד בשם הזה', 'duplicate');
+    const id = old?.id || uid('job'), rate = a.has('pay.view') && 'rate' in p ? int(p.rate, 'עלות לשעה', { opt: true }) : old?.data.rate ?? null;
+    tx.put('job', id, { name: str(p.name, 60), rate, bar: !!p.bar, key: old?.data.key || null, order: old?.data.order ?? 99, status: p.status === 'off' ? 'off' : 'on' }, { prev: old }); return { id };
   },
   async 'role.save'(tx, p, a) {
     a.require('members');

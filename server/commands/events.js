@@ -1,6 +1,7 @@
 import { need, fail, uid } from '../tx.js';
-import { str, isDate, int, venueOf, assignable } from './org.js';
-import { staffFor, refill, sum, addDays, dealCharge, monthOf, toQ, Q } from '../../public/shared/calc.js';
+import { str, isDate, int, venueOf, assignable, subs, weight } from './org.js';
+import { goodsFor, requestLines, requestText } from './prep.js';
+import { staffFor, refill, sum, addDays, dealCharge, monthOf, toQ, Q, splitStaff, STRENGTH, strengthOf, itemReady, lineReady } from '../../public/shared/calc.js';
 export const ACTIVITIES = ['show', 'business', 'private', 'setup', 'meeting', 'workday'];
 const time = t => { need(!t || /^([01]\d|2[0-3]):[0-5]\d$/.test(t), 'שעה לא תקינה'); return t || null; };
 
@@ -13,13 +14,14 @@ async function sealed(tx, eventId) {
   const deal = (await tx.list('deal', { parent: eventId })).find(d => d.data.charge);
   return cash || deal || null;
 }
-function barPlan(bars, plan, ratio) {
-  return plan.map(b => {
+// The event total is rounded once and then divided between the bars, by capacity. A number typed by hand stays.
+function barPlan(bars, plan, total) {
+  const rows = plan.map(b => {
     const bar = bars.get(b.barId); need(bar, 'בר לא פעיל בלוקיישן הזה');
-    const min = b.min == null || b.min === '' ? bar.data.min : int(b.min, 'מינימום'), alloc = int(b.alloc || 0, 'הקצאת קהל');
-    const r = b.ratio ? int(b.ratio, 'יחס', { min: 1 }) : ratio;
-    return { barId: b.barId, alloc, min, ratio: b.ratio ? r : null, staff: staffFor(alloc, r, min), registers: int(b.registers ?? bar.data.registers, 'קופות') };
+    return { barId: b.barId, min: b.min == null || b.min === '' ? bar.data.min : int(b.min, 'מינימום'), want: b.want == null || b.want === '' ? null : int(b.want, 'ברמנים'), registers: int(b.registers ?? bar.data.registers, 'קופות') };
   });
+  const n = splitStaff(total, rows.map(r => ({ min: r.min, fixed: r.want, weight: bars.get(r.barId).data.capacity })));
+  return rows.map((r, i) => ({ ...r, staff: n[i] }));
 }
 async function build(tx, p, old) {
   const g = k => (k in p ? p[k] : old?.data[k]);
@@ -30,21 +32,23 @@ async function build(tx, p, old) {
   need(str(g('name')), 'צריך למלא שם'); need(isDate(g('date')), 'צריך לבחור תאריך');
   const activity = kind === 'workday' ? 'workday' : g('activity') || 'show'; need(ACTIVITIES.includes(activity), 'סוג פעילות לא מוכר');
   const audience = g('audience') === '' || g('audience') == null ? null : int(g('audience'), 'צפי קהל');
-  const ratio = int(g('ratio') || 100, 'יחס ברמנים', { min: 1 });
+  const strength = STRENGTH[g('strength')] ? g('strength') : 'normal', business = await tx.get(tx.biz);
+  const ratio = int(g('ratio') || strengthOf(business.data, strength).ratio, 'יחס ברמנים', { min: 1 }), total = staffFor(audience || 0, ratio);
+  need(total <= 5000, 'היחס נותן יותר מ־5,000 ברמנים. צריך לבדוק את הקהל והיחס.');
+  const menu = g('menuId') ? await tx.must(g('menuId'), 'menu', 'התפריט') : null, menuId = menu && menu.venue === venue.id ? menu.id : null;
   const bars = new Map((await tx.list('bar', { parent: venue.id })).filter(b => b.data.status === 'on').map(b => [b.id, b]));
   let plan = g('bars') || [];
   if (old && old.data.venueId !== venue.id) plan = 'bars' in p && p.bars.every(b => bars.has(b.barId)) ? p.bars : [];
-  plan = barPlan(bars, plan, ratio);
-  if (status === 'approved' && kind === 'event' && plan.length && audience != null) need(sum(plan, b => b.alloc) === audience, `סכום ההקצאות לברים (${sum(plan, b => b.alloc)}) צריך להתאים לצפי (${audience})`, 'allocation');
+  plan = barPlan(bars, plan, total);
   let manager = g('manager') || null;
   if (manager && (!old || p.manager || old.data.venueId !== venue.id)) manager = await assignable(tx, manager, 'event.view', venue.id);
   const customer = g('customerId') ? (await tx.must(g('customerId'), 'customer', 'הלקוח')).id : null;
-  const data = { kind, activity, name: str(g('name'), 160), venueId: venue.id, date: g('date'), start: time(g('start')), end: time(g('end')), status, visibility: g('visibility') === 'private' && status === 'draft' ? 'private' : 'shared', manager, audience, audienceType: str(g('audienceType'), 80), limit: g('limit') ? int(g('limit'), 'מגבלת מקום') : null, ratio, bars: plan,
+  const data = { kind, activity, name: str(g('name'), 160), venueId: venue.id, date: g('date'), start: time(g('start')), end: time(g('end')), status, visibility: g('visibility') === 'private' && status === 'draft' ? 'private' : 'shared', manager, audience, audienceType: str(g('audienceType'), 80), limit: g('limit') ? int(g('limit'), 'מגבלת מקום') : null, ratio, strength, bars: plan, menuId, perGuest: menuId && Number(g('perGuest')) > 0 ? Number(g('perGuest')) : null, menuPrice: menuId && g('menuPrice') != null && g('menuPrice') !== '' ? int(g('menuPrice'), 'מחיר לאורח') : null,
     times: Object.fromEntries(['crew', 'setup', 'doors', 'show', 'stop'].map(k => [k, time(g('times')?.[k])])), artist: str(g('artist'), 160), producer: str(g('producer'), 160), customerId: customer, special: str(g('special'), 2000), reservePct: Number(g('reservePct')) || 0, parentEvent: g('parentEvent') || null, brief: old?.data.brief || null, specialTerms: str(g('specialTerms'), 1000) };
   if (data.limit && audience) need(audience <= data.limit, 'הצפי גבוה ממגבלת המקום', 'limit');
   return { data, venue };
 }
-const MATERIAL = ['date', 'venueId', 'audience', 'start', 'end', 'ratio'];
+const MATERIAL = ['date', 'venueId', 'audience', 'start', 'end', 'ratio', 'strength'];
 async function apply(tx, old, p, a, reason) {
   const { data, venue } = await build(tx, p, old);
   const d0 = old.data, moved = data.date !== d0.date || data.venueId !== d0.venueId;
@@ -52,7 +56,7 @@ async function apply(tx, old, p, a, reason) {
   const lock = moved || (data.status === 'cancelled' && d0.status !== 'cancelled') ? await sealed(tx, old.id) : null;
   if (lock && !p.correction) fail('sealed', 'יש סגירה כספית חתומה לאירוע. צריך מסלול תיקון מאושר.', { record: lock.id });
   if (lock) { a.require('fin.close', { venue: venue.id }); need(str(reason), 'תיקון אחרי חתימה דורש סיבה'); need(data.venueId === d0.venueId, 'אי אפשר להעביר לוקיישן אחרי חתימה'); }
-  const changedBars = new Set(data.bars.filter(b => { const o = d0.bars.find(x => x.barId === b.barId); return !o || o.alloc !== b.alloc || o.staff !== b.staff; }).map(b => b.barId));
+  const changedBars = new Set(data.bars.filter(b => { const o = d0.bars.find(x => x.barId === b.barId); return !o || o.staff !== b.staff; }).map(b => b.barId));
   const material = MATERIAL.some(k => data[k] !== d0[k]) || data.status === 'cancelled';
   for (const o of await tx.list('barOpen', { parent: old.id })) {
     const gone = !data.bars.some(b => b.barId === o.data.barId);
@@ -107,31 +111,59 @@ export const events = {
     const e = await tx.must(p.eventId, 'event', 'האירוע'); a.require('event.run', { venue: e.venue });
     for (const b of e.data.bars) {
       const id = `open_${e.id}_${b.barId}`; if (await tx.get(id)) continue;
-      const bar = await tx.must(b.barId, 'bar', 'הבר');
-      tx.put('barOpen', id, { eventId: e.id, barId: b.barId, status: 'open', items: bar.data.checklist.map(c => ({ ...c, have: null, done: false, by: null })), history: [] }, { venue: e.venue, parent: e.id });
+      const bar = await tx.must(b.barId, 'bar', 'הבר'), biz = await tx.get(tx.biz), g = await goodsFor(tx, e, bar);
+      const items = bar.data.checklist.map(c => ({ ...c, sub: subs(c.sub), have: null, done: false, by: null }));
+      if (g.lines.length) items.unshift({ id: 'goods', title: 'סחורה בבר', kind: 'goods', weight: 5, listId: g.listId, lines: g.lines, sub: [], photo: false, done: false, by: null });
+      tx.put('barOpen', id, { eventId: e.id, barId: b.barId, status: 'open', items, history: [], activity: e.data.activity, date: e.data.date, audience: e.data.audience, factor: strengthOf(biz.data, e.data.strength).factor }, { venue: e.venue, parent: e.id });
     }
   },
   async 'bar.item'(tx, p, a) {
     const o = await tx.must(p.id, 'barOpen', 'רשימת הפתיחה');
     need(!['approved', 'submitted'].includes(o.data.status), 'הרשימה כבר הוגשה'); const it = o.data.items.find(i => i.id === p.itemId); need(it, 'הסעיף לא נמצא');
-    if ('target' in p || p.remove) a.require('bar.approve', { venue: o.venue, bar: o.data.barId }); else a.require('bar.fill', { venue: o.venue, bar: o.data.barId });
-    const n = { ...it };
+    if ('target' in p || p.remove || 'weight' in p || 'addSub' in p || p.dropSub) a.require('bar.approve', { venue: o.venue, bar: o.data.barId }); else a.require('bar.fill', { venue: o.venue, bar: o.data.barId });
+    if (p.remove) { tx.set(o, { items: o.data.items.filter(i => i.id !== it.id) }); return; }
+    const n = { ...it, sub: subs2(it.sub) };
+    if ('weight' in p) n.weight = weight(p.weight);
+    if ('addSub' in p) { need(str(p.addSub), 'צריך למלא תת־משימה'); need(it.kind !== 'goods' && it.kind !== 'stock', 'לסעיף הזה אין תת־משימות'); n.sub = [...n.sub, ...subs(p.addSub)]; n.done = false; }
+    if (p.dropSub) { n.sub = n.sub.filter(s => s.id !== p.dropSub); n.done = n.sub.length > 0 && n.sub.every(s => s.done); }
     if ('target' in p) n.target = int(p.target, 'יעד');
     if ('have' in p) { n.have = p.have === '' || p.have == null ? null : int(p.have, 'קיים בפועל'); Object.assign(n, refill(n.target, n.have)); n.by = a.id; }
     if ('target' in p && n.have != null) Object.assign(n, refill(n.target, n.have));
-    if ('done' in p) { n.done = !!p.done; n.by = a.id; }
-    if ('sub' in p) n.subDone = p.sub;
+    if (p.subId) { need(n.sub.some(s => s.id === p.subId), 'תת־המשימה לא נמצאה'); n.sub = n.sub.map(s => (s.id === p.subId ? { ...s, done: !!p.done, by: a.id } : s)); n.done = n.sub.every(s => s.done); n.by = a.id; }
+    else if ('done' in p) { n.done = !!p.done; n.sub = n.sub.map(s => ({ ...s, done: !!p.done })); n.by = a.id; }
     if (p.file) { n.file = p.file; tx.linkFile(p.file, o.id); }
     tx.set(o, { status: o.data.status === 'returned' ? 'open' : o.data.status, items: o.data.items.map(i => (i.id === it.id ? n : i)) });
   },
+  // One product row inside the goods task. The manager sets how much should be there, the bartender fills what there is.
+  async 'bar.line'(tx, p, a) {
+    const o = await tx.must(p.id, 'barOpen', 'רשימת הפתיחה'); need(!['approved', 'submitted'].includes(o.data.status), 'הרשימה כבר הוגשה'); const it = o.data.items.find(i => i.id === p.itemId && i.kind === 'goods'); need(it, 'רשימת הסחורה לא נמצאה');
+    const mgr = 'target' in p || p.remove || p.productId; a.require(mgr ? 'bar.approve' : 'bar.fill', { venue: o.venue, bar: o.data.barId }); let lines = it.lines;
+    if (p.productId) { const pr = await tx.must(p.productId, 'product', 'המוצר'); need(pr.venue === o.venue, 'המוצר לא שייך ללוקיישן'); need(!lines.some(l => l.productId === pr.id), 'המוצר כבר ברשימה', 'duplicate'); lines = [...lines, { id: uid('gl'), productId: pr.id, title: pr.data.name, unit: pr.data.unit, target: int(p.target, 'כמות'), suggested: null, from: 0, have: null, fill: null, over: null, done: false }]; }
+    else {
+      const l = lines.find(x => x.id === p.lineId); need(l, 'הפריט לא נמצא'); const n = { ...l };
+      if ('target' in p) n.target = int(p.target, 'כמות');
+      if ('have' in p) { n.have = p.have === '' || p.have == null ? null : int(p.have, 'קיים במלאי'); n.done = false; n.by = a.id; }
+      Object.assign(n, refill(n.target, n.have)); if ('target' in p && n.fill !== l.fill) n.done = false;
+      if ('done' in p) { need(!p.done || n.have != null, 'קודם רושמים כמה קיים בבר'); n.done = !!p.done; n.by = a.id; }
+      lines = p.remove ? lines.filter(x => x.id !== l.id) : lines.map(x => (x.id === l.id ? n : x));
+    }
+    tx.set(o, { status: o.data.status === 'returned' ? 'open' : o.data.status, items: o.data.items.map(i => (i.id === it.id ? { ...it, lines } : i)) });
+  },
+  // Swaps the whole goods list for another one. What was already counted for the same product is kept.
+  async 'bar.goods'(tx, p, a) {
+    const o = await tx.must(p.id, 'barOpen', 'רשימת הפתיחה'); a.require('bar.approve', { venue: o.venue, bar: o.data.barId }); need(!['approved', 'submitted'].includes(o.data.status), 'הרשימה כבר הוגשה');
+    const g = await goodsFor(tx, await tx.must(o.parent, 'event'), await tx.must(o.data.barId, 'bar'), p.listId || null), old = o.data.items.find(i => i.kind === 'goods'); need(g.lines.length, 'אין מוצרים ברשימה הזו');
+    const lines = g.lines.map(l => { const w = old?.lines.find(x => x.productId === l.productId); return w?.have == null ? l : { ...l, have: w.have, ...refill(l.target, w.have), by: w.by }; }), it = { id: 'goods', title: 'סחורה בבר', kind: 'goods', weight: 5, sub: [], photo: false, done: false, by: null, ...old, listId: g.listId, lines };
+    tx.set(o, { items: old ? o.data.items.map(i => (i.id === old.id ? it : i)) : [it, ...o.data.items] });
+  },
   async 'bar.addItem'(tx, p, a) {
-    const o = await tx.must(p.id, 'barOpen', 'רשימת הפתיחה'); a.require('bar.approve', { venue: o.venue, bar: o.data.barId }); need(str(p.title), 'צריך למלא סעיף'); need(o.data.status !== 'approved', 'הבר כבר אושר');
-    tx.set(o, { items: [...o.data.items, { id: uid('ck'), title: str(p.title, 120), kind: p.target ? 'stock' : 'check', target: p.target ? int(p.target, 'יעד') : null, productId: p.productId || null, sub: [], have: null, done: false }] });
+    const o = await tx.must(p.id, 'barOpen', 'רשימת הפתיחה'); a.require('bar.approve', { venue: o.venue, bar: o.data.barId }); need(str(p.title), 'צריך למלא סעיף'); need(!['approved', 'submitted'].includes(o.data.status), 'הרשימה כבר הוגשה');
+    tx.set(o, { items: [...o.data.items, { id: uid('ck'), title: str(p.title, 120), kind: p.target ? 'stock' : 'check', target: p.target ? int(p.target, 'יעד') : null, productId: p.productId || null, sub: p.target ? [] : subs(p.sub), weight: weight(p.weight), photo: !!p.photo, have: null, done: false }] });
   },
   async 'bar.submit'(tx, p, a) {
     const o = await tx.must(p.id, 'barOpen', 'רשימת הפתיחה'); a.require('bar.fill', { venue: o.venue, bar: o.data.barId });
     need(['open', 'returned', 'review'].includes(o.data.status), 'הרשימה כבר הוגשה');
-    const miss = o.data.items.filter(i => (i.kind === 'stock' ? i.have == null : !i.done) || (i.photo && !i.file)); if (miss.length) fail('missing', 'חסרים סעיפים: ' + miss.map(i => i.title).join(', '));
+    const miss = o.data.items.filter(i => (i.kind === 'stock' ? i.have == null : i.kind === 'goods' ? !i.lines.every(lineReady) : !itemReady(i)) || (i.photo && !i.file)); if (miss.length) fail('missing', 'חסרים סעיפים: ' + miss.map(i => (i.kind === 'goods' ? `${i.title} (${i.lines.filter(l => !lineReady(l)).map(l => l.title).join(', ')})` : i.title)).join(', '));
     tx.set(o, { status: 'submitted', submittedBy: a.id, submittedAt: tx.now });
   },
   async 'bar.decide'(tx, p, a) {
@@ -143,10 +175,11 @@ export const events = {
   },
   async 'request.create'(tx, p, a) {
     const e = await tx.must(p.eventId, 'event', 'האירוע'); a.require('req.create', { venue: e.venue, bar: p.barId }); need(e.data.bars.some(b => b.barId === p.barId), 'צריך לבחור בר פעיל באירוע');
-    need(['change', 'transfer', 'shortage', 'issue'].includes(p.kind), 'צריך לבחור סוג בקשה');
+    const want = await requestLines(tx, p, await venueOf(tx, e.venue)), lines = want.goods.length + want.change.length;
+    const kind = lines ? (want.goods.length && want.change.length ? 'both' : want.goods.length ? 'goods' : 'change') : p.kind; need(['goods', 'change', 'both', 'transfer', 'shortage', 'issue'].includes(kind), 'צריך לבחור סוג בקשה'); need(lines || str(p.item) || str(p.note), 'צריך לבחור מה חסר');
     const id = uid('req'); const bar = await tx.must(p.barId, 'bar');
-    tx.put('request', id, { eventId: e.id, barId: p.barId, kind: p.kind, item: str(p.item, 160), denom: p.denom || null, pack: str(p.pack, 60), qty: p.qty === '' || p.qty == null ? null : Number(p.qty), urgency: p.urgency === 'urgent' ? 'urgent' : 'normal', note: str(p.note, 500), status: 'new', assignee: null, log: [{ s: 'new', by: a.id, at: tx.now }] }, { venue: e.venue, parent: e.id });
-    if (e.data.manager) tx.notify({ member: e.data.manager, title: `בקשה חדשה מ${bar.data.name}`, link: `#/event/${e.id}/requests`, level: p.urgency === 'urgent' ? 'blocking' : 'attention', dedupe: id });
+    tx.put('request', id, { eventId: e.id, barId: p.barId, kind, goods: want.goods, change: want.change, total: want.total, item: lines ? requestText(want).slice(0, 400) : str(p.item || p.note, 160), denom: p.denom || null, pack: str(p.pack, 60), qty: p.qty === '' || p.qty == null ? null : Number(p.qty), urgency: p.urgency === 'urgent' ? 'urgent' : 'normal', note: str(p.note, 500), status: 'new', assignee: null, log: [{ s: 'new', by: a.id, at: tx.now }] }, { venue: e.venue, parent: e.id });
+    if (e.data.manager) tx.notify({ member: e.data.manager, title: `בקשה חדשה מ${bar.data.name}${lines ? ': ' + requestText(want).slice(0, 80) : ''}`, link: `#/event/${e.id}/requests`, level: p.urgency === 'urgent' ? 'blocking' : 'attention', dedupe: id });
     return { id };
   },
   async 'request.step'(tx, p, a) {
@@ -160,7 +193,9 @@ export const events = {
     const e = await tx.must(p.eventId, 'event', 'האירוע'); a.require('event.edit', { venue: e.venue });
     const id = 'staff_' + e.id, old = await tx.get(id); if (old) tx.expect(old, p.baseRev);
     const rateOk = a.has('pay.view', e.venue);
-    const ln = (p.lines || []).map((l, i) => ({ role: str(l.role, 60), barId: l.barId || null, qty: int(l.qty, 'כמות'), hours: Number(l.hours) || 0, arrive: time(l.arrive), rate: rateOk ? (l.rate == null || l.rate === '' ? null : int(l.rate, 'תעריף')) : old?.data.lines[i]?.role === str(l.role, 60) ? old.data.lines[i].rate : null }));
+    const jobs = new Map((await tx.list('job')).map(j => [j.id, j])), prev = i => (old?.data.lines[i]?.role === str(p.lines[i].role, 60) ? old.data.lines[i].rate : null);
+    // The cost comes from the position itself, so the same position always costs the same. Rows without a listed position keep a typed cost.
+    const ln = (p.lines || []).map((l, i) => { const job = l.jobId ? jobs.get(l.jobId) : null; need(!l.jobId || job, 'התפקיד לא נמצא ברשימה'); need(!l.barId || e.data.bars.some(b => b.barId === l.barId), 'הבר לא פעיל באירוע'); return { jobId: job?.id || null, role: job ? job.data.name : str(l.role, 60), barId: l.barId || null, qty: int(l.qty, 'כמות'), hours: Number(l.hours) || 0, arrive: time(l.arrive), rate: job ? job.data.rate : rateOk ? (l.rate == null || l.rate === '' ? null : int(l.rate, 'תעריף')) : prev(i) }; });
     need(ln.every(l => l.role), 'לכל שורה צריך תפקיד');
     tx.put('staffPlan', id, { lines: ln, status: 'draft', version: (old?.data.version || 0) + 1, why: str(p.why, 500) }, { venue: e.venue, parent: e.id, prev: old });
     return { id };
@@ -169,8 +204,10 @@ export const events = {
   async 'summary.save'(tx, p, a) {
     const e = await tx.must(p.eventId, 'event', 'האירוע'); a.require('event.run', { venue: e.venue }); const id = 'sum_' + e.id, old = await tx.get(id); if (old) tx.expect(old, p.baseRev);
     const d = old?.data || {}; const f = {}; for (const k of ['wins', 'exceptions', 'incidents', 'stars', 'lessons', 'staffNote']) f[k] = str(p[k] ?? d[k], 3000);
-    const depts = { ...(d.depts || {}) }; if (p.dept) depts[str(p.dept, 40)] = { by: a.id, at: tx.now };
-    tx.put('summary', id, { ...f, depts, share: 'pending' }, { venue: e.venue, parent: e.id, prev: old });
+    const depts = { ...(d.depts || {}) }, log = [...(d.deptLog || [])]; if (p.dept) depts[str(p.dept, 40)] = { by: a.id, at: tx.now };
+    if (p.undept) { const k = str(p.undept, 40); need(depts[k], 'המחלקה עוד לא אושרה'); log.push({ dept: k, was: depts[k], by: a.id, at: tx.now, note: str(p.note) }); delete depts[k]; }
+    const ratings = p.ratings ? p.ratings.slice(0, 30).map(r => { const score = r.score == null || r.score === '' ? null : int(r.score, 'דירוג', { min: 1 }); need(score == null || score <= 5, 'דירוג הוא מ־1 עד 5'); return { id: str(r.id, 40), title: str(r.title, 160), score }; }) : d.ratings || [];
+    tx.put('summary', id, { ...f, ratings, depts, deptLog: log.slice(-40), share: 'pending' }, { venue: e.venue, parent: e.id, prev: old });
   },
   // ---- customers and deals ----
   async 'customer.save'(tx, p, a) {
@@ -233,4 +270,5 @@ export const events = {
     return { id, balance: total - paid - amount };
   },
 };
+const subs2 = v => subs(v).map((s, i) => ({ ...s, done: !!(v[i]?.done ?? false), ...(v[i]?.by ? { by: v[i].by } : {}) }));
 export { addDays, Q };

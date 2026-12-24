@@ -33,6 +33,12 @@ const Q = {
   async ledger(tx, a, q) { a.require('stock.view', { venue: q.venue }); return (await tx.db.all('SELECT * FROM moves WHERE biz=? AND venue=? AND product=? ORDER BY n DESC LIMIT 200', [tx.biz, q.venue, q.product])).map(({ unit_cost, ...m }) => (a.has('price.view') ? { ...m, unit_cost } : m)); },
   async plan(tx, a, q) { a.require('buy.edit', { venue: q.venue }); return rep.planPurchase(tx, { venueId: q.venue, supplierId: q.supplier || null, until: q.until, demand: q.demand ? JSON.parse(q.demand) : {} }, a.today, a.has('price.view')); },
   async benefits(tx, a, q) { a.require('invoice.view'); return rep.benefitReport(tx, q.month); },
+  async outlook(tx, a, q) {
+    const p = q.p ? JSON.parse(q.p) : null, e = q.id ? await tx.must(q.id, 'event', 'האירוע') : { id: null, venue: p.venueId, data: {} }; need(e.data.visibility !== 'private' || e.created_by === a.id, 'האירוע לא נמצא', 'denied'); if (!a.has('event.run', e.venue)) a.require('event.edit', { venue: e.venue }); if (p?.venueId) need(a.venueOk(p.venueId), 'אין הרשאה ללוקיישן', 'denied');
+    return rep.outlook(tx, a, { ...e, venue: p?.venueId || e.venue, data: { ...e.data, ...(p || {}) } }, a.today);
+  },
+  async compare(tx, a, q) { const p = await tx.must(q.product, 'product', 'המוצר'); a.require('price.view', { venue: p.venue }); const n = Number(q.units); need(n > 0 && n < 1e7, 'צריך כמות'); return rep.compare(tx, p.id, n, a.today); },
+  async settlement(tx, a, q) { a.require('invoice.view'); a.require('price.view'); need(/^\d{4}-\d{2}$/.test(q.month), 'צריך חודש'); await tx.must(q.supplier, 'supplier', 'הספק'); await tx.must(q.company, 'company', 'החברה'); return rep.settlement(tx, { company: q.company, supplier: q.supplier, month: q.month }, a.today); },
   async impact(tx, a, q) { const p = JSON.parse(q.p), e = await tx.must(p.id, 'event', 'האירוע'); a.require('event.edit', { venue: e.venue }); return impact(tx, p); },
   async closing(tx, a, q) { const s = await tx.must(q.id, 'cashSession', 'הספירה'); need(a.any(['cash.manage', 'cash.sign', 'cash.verify'], s.venue), 'אין הרשאה לסיכום הקופה', 'denied'); return closing(tx, s); },
   async history(tx, a, q) {

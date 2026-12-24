@@ -18,7 +18,7 @@ export const DEFAULT_ROLES = {
   owner: { name: 'בעלים', perms: ['*'], locked: true },
   eventManager: { name: 'מנהל אירוע', perms: ['event.view', 'event.edit', 'event.approve', 'event.run', 'bar.fill', 'bar.approve', 'req.create', 'req.handle', 'task.do', 'task.view', 'task.manage', 'stock.view', 'customer.view', 'equip.report'] },
   barManager: { name: 'מנהל בר', perms: ['event.view', 'bar.fill', 'bar.approve', 'req.create', 'req.handle', 'task.do', 'equip.report'] },
-  bartender: { name: 'ברמן', perms: ['event.view', 'bar.fill', 'task.do'] },
+  bartender: { name: 'ברמן', perms: ['event.view', 'bar.fill', 'task.do', 'equip.report'] },
   counter: { name: 'סופר', perms: ['event.view', 'cash.count', 'stock.count', 'task.do'] },
   receiver: { name: 'מקבל סחורה', perms: ['receive', 'task.do', 'equip.report'] },
   accounting: { name: 'הנהלת חשבונות', perms: ['invoice.view', 'invoice.edit', 'price.view', 'fin.view', 'customer.view', 'export', 'task.do'] },

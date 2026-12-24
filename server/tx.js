@@ -8,8 +8,8 @@ export const need = (cond, msg, code = 'invalid') => { if (!cond) throw new Err(
 export const uid = p => p + '_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
 // Master data has no business day and is always synchronised. Everything else is indexed by day,
 // and stays in the live set while it still needs attention.
-const MASTER = new Set(['business', 'company', 'venue', 'bar', 'zone', 'role', 'member', 'template', 'pref', 'product', 'supplier', 'supplierItem', 'recipe', 'customer', 'asset', 'expense', 'integration', 'monthClose']);
-const DONE = { task: ['approved', 'cancelled'], order: ['closed', 'cancelled'], claim: ['settled', 'waived'], fault: ['closed'], thread: ['closed'], transfer: ['received', 'cancelled'], request: ['delivered', 'cancelled'], cashSession: ['verified'], stockCount: ['approved'], event: ['approved', 'cancelled', 'draft', 'option'], receipt: ['approved'], message: ['sent'], benefit: ['settled'], importJob: ['done', 'rejected'] };
+const MASTER = new Set(['business', 'company', 'venue', 'bar', 'zone', 'role', 'member', 'template', 'pref', 'product', 'supplier', 'supplierItem', 'recipe', 'customer', 'asset', 'expense', 'integration', 'monthClose', 'job', 'menu', 'stockList']);
+const DONE = { task: ['approved', 'cancelled'], order: ['closed', 'cancelled'], claim: ['settled', 'waived'], fault: ['closed'], thread: ['closed'], transfer: ['received', 'cancelled'], request: ['delivered', 'cancelled'], cashSession: ['verified'], stockCount: ['approved'], event: ['approved', 'cancelled', 'draft', 'option'], receipt: ['approved'], message: ['sent'], benefit: ['settled'], importJob: ['done', 'rejected'], wish: ['done', 'cancelled'] };
 export function placement(type, data, now) {
   if (MASTER.has(type)) return { day: null, live: 1 };
   const live = ['invoice', 'credit', 'deal'].includes(type) ? !data.settled : DONE[type] ? !DONE[type].includes(data.status) : false;

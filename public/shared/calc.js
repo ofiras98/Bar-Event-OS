@@ -9,6 +9,50 @@ export const mulQ = (qty, price) => Math.round((qty / Q) * price);
 // ---- staffing and opening ----
 export const staffFor = (guests, ratio, min = 0) => Math.max(ratio > 0 ? Math.ceil(guests / ratio) : 0, min || 0);
 export const reserve = (n, pct) => Math.ceil((n * (pct || 0)) / 100);
+// How busy an event is expected to be. Each business can change the numbers in its policy.
+export const STRENGTH = { calm: { label: 'רגוע', ratio: 130, factor: 0.8 }, normal: { label: 'רגיל', ratio: 100, factor: 1 }, strong: { label: 'חזק', ratio: 80, factor: 1.25 } };
+export const strengthOf = (business, k) => { const b = STRENGTH[k] || STRENGTH.normal, o = business?.strength?.[STRENGTH[k] ? k : 'normal'] || {}; return { ...b, ratio: o.ratio || b.ratio, factor: o.factor || b.factor }; };
+// The total is rounded once, for the whole event, and then divided. Each bar keeps its minimum or the number set by hand.
+export function splitStaff(total, bars) {
+  const out = bars.map(b => b.fixed ?? (b.min || 0)), open = bars.map((_, i) => i).filter(i => bars[i].fixed == null);
+  const same = open.every(i => bars[i].weight > 0), w = i => (same ? bars[i].weight : 1);
+  for (let left = total - sum(out); left > 0 && open.length; left--) {
+    let best = open[0];
+    for (const i of open) if (w(i) / (2 * out[i] + 1) > w(best) / (2 * out[best] + 1)) best = i;
+    out[best]++;
+  }
+  return out;
+}
+// ---- bar readiness ----
+export const WEIGHTS = { 1: 'רגילה', 3: 'חשובה', 5: 'קריטית' };
+export const lineReady = l => l.have != null && (l.done || l.fill === 0);
+const lineProgress = l => (lineReady(l) ? 1 : l.have != null && l.target > 0 ? Math.min(0.9, l.have / l.target) : 0);
+export function itemProgress(i) {
+  let v;
+  if (i.kind === 'goods') v = i.lines.length ? sum(i.lines, lineProgress) / i.lines.length : 0;
+  else if (i.kind === 'stock') v = lineProgress(i);
+  else if (i.done) v = 1;
+  else { const s = (i.sub || []).filter(x => typeof x === 'object'); v = s.length ? sum(s, x => (x.done ? 1 : 0)) / s.length : 0; }
+  return i.photo && !i.file ? Math.min(v, 0.9) : v;
+}
+export const itemReady = i => itemProgress(i) >= 1;
+// Weighted percentage. It reaches 100 only when everything is really done.
+export function readiness(items) {
+  const all = sum(items, i => i.weight || 1); if (!all) return 0;
+  const p = (sum(items, i => (i.weight || 1) * itemProgress(i)) / all) * 100;
+  return items.every(itemReady) ? 100 : Math.min(99, Math.floor(p));
+}
+// ---- expected consumption of a drinks menu ----
+// lines: [{share, price, cost, parts: [{productId, qty}]}], qty is micro-units for one serving
+export function menuPlan({ lines, guests, perGuest, factor = 1 }) {
+  const shares = sum(lines, l => l.share), need = {}, servings = guests * perGuest * factor;
+  const rows = lines.map(l => {
+    const n = shares ? (servings * l.share) / shares : 0;
+    for (const p of l.parts) need[p.productId] = (need[p.productId] || 0) + n * p.qty;
+    return { ...l, servings: Math.round(n), sales: Math.round(n * (l.price || 0)), cost: l.cost == null ? null : Math.round(n * l.cost) };
+  });
+  return { rows, servings: Math.round(servings), sales: sum(rows, r => r.sales), cost: rows.some(r => r.cost == null) ? null : sum(rows, r => r.cost), need: Object.fromEntries(Object.entries(need).map(([k, v]) => [k, Math.round(v)])) };
+}
 export function refill(target, have) {
   if (have === '' || have == null || target == null) return { fill: null, over: null };
   return { fill: Math.max(0, target - have), over: Math.max(0, have - target) };
@@ -36,6 +80,12 @@ export function zTotals(z) {
   const cashSales = z.netCash + (z.tipDeducted === false ? 0 : z.creditTip);
   return { cashSales, revenue: cashSales + z.credit, creditTip: z.creditTip, credit: z.credit, netCash: cashSales - z.creditTip };
 }
+// Coins are counted loose, in cups and in bank sleeves. The value differs by coin.
+export const PACKS = [
+  { id: 'cup1000', denom: 1000, units: 20, label: 'כוס ₪10', kind: 'cup' }, { id: 'cup500', denom: 500, units: 30, label: 'כוס ₪5', kind: 'cup' }, { id: 'cup100', denom: 100, units: 50, label: 'כוס ₪1', kind: 'cup' },
+  { id: 'roll1000', denom: 1000, units: 25, label: 'שרוול ₪10', kind: 'roll' }, { id: 'roll500', denom: 500, units: 25, label: 'שרוול ₪5', kind: 'roll' }, { id: 'roll100', denom: 100, units: 50, label: 'שרוול ₪1', kind: 'roll' },
+];
+export const NOTES = [2000, 5000, 10000];
 // packs: [{id, denom, units}] ; count: {singles:{denom:n|null}, packs:{id:n|null}}
 export function countTotal(count, packs = [], denoms = DENOMS) {
   let total = 0, missing = 0;
@@ -150,6 +200,25 @@ export function depositState(moves) {
   return { units: sum(moves, m => m.qty), onSite: received - returned, returned, credited, due: returned - credited };
 }
 
+// ---- supplier terms ----
+// One discount rule per item: a percentage, a sum per case, or both (the percentage first).
+export const netCase = i => (i.casePrice == null ? null : i.casePrice * (1 - (i.invoiceDiscount || 0) / 100) - (i.discountAmount || 0));
+export const netUnit = i => (i.casePrice == null ? null : Math.round(netCase(i) / i.caseUnits));
+// Steps: [{from, amount}] for units from that number. marginal pays each part by its own step, retro pays everything by the step that was reached.
+export function benefitSteps(units, base, steps = [], mode = null) {
+  const s = [{ from: 1, amount: base }, ...steps].sort((a, b) => a.from - b.from); if (s.length === 1) return Math.round(units * base);
+  if (!mode) return null;
+  if (mode === 'retro') return Math.round(units * s.filter(x => x.from <= Math.max(1, units)).at(-1).amount);
+  return Math.round(sum(s.map((x, i) => Math.max(0, Math.min(units, (s[i + 1]?.from ?? Infinity) - 1) - (x.from - 1)) * x.amount)));
+}
+// Offers for the same product, compared for one needed quantity. The cost before benefits decides, the benefit is shown apart.
+export function compareOffers(units, offers) {
+  return offers.map(o => {
+    const r = recommend({ demand: units, safety: 0, available: 0, caseUnits: o.caseUnits, multiple: o.multiple || 1, minCases: o.minCases || 0 }), goods = Math.round(r.cases * netCase(o)), freight = o.freight || 0, benefit = Math.round((o.benefitBy === 'case' ? r.cases : r.units) * (o.benefit || 0)), before = goods + freight;
+    return { ...o, cases: r.cases, units: r.units, goods, freight, benefit, before, after: before - benefit, perUnit: Math.round((before - benefit) / r.units), deposit: r.cases * (o.deposit || 0), belowMin: !!o.minOrder && goods < o.minOrder };
+  }).sort((a, b) => a.before - b.before);
+}
+
 // ---- finance ----
 export const exVat = (gross, pct) => Math.round(gross / (1 + pct / 100));
 export const incVat = (net, pct) => Math.round(net * (1 + pct / 100));
@@ -159,6 +228,17 @@ export function expenseFor(rule, { sales = 0, payers = 0, showsInMonth = 1 }) {
   if (rule.method === 'guest') return rule.amount * payers;
   if (rule.method === 'monthly') return showsInMonth ? Math.round(rule.amount / showsInMonth) : rule.amount;
   return 0;
+}
+// A setup purchase is divided by years, and inside each year by the number of events in every season month.
+// events: {'YYYY-MM': n}. expected: planned events in a season, so the cost of one event stays steady while the calendar fills up.
+export function capitalMonth({ amount, years = 1, months = [], from, expected = 0 }, month, events) {
+  const y0 = Number((from || month).slice(0, 4)), y = Number(month.slice(0, 4)), n = y - y0, season = (months.length ? [...months] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).map(Number).sort((a, b) => a - b);
+  const start = Number((from || `${y0}-01`).slice(5, 7)), list = season.filter(m => n > 0 || m >= start), use = list.length ? list : season, m = Number(month.slice(5, 7));
+  if (n < 0 || n >= years || !use.includes(m)) return 0;
+  const part = (k, of, v) => Math.round((v * (k + 1)) / of) - Math.round((v * k) / of), year = part(n, years, amount), ev = use.map(k => events[`${y}-${String(k).padStart(2, '0')}`] || 0), total = Math.max(sum(ev), expected || 0), at = use.indexOf(m);
+  if (!sum(ev) && !expected) return part(at, use.length, year);
+  const upto = k => Math.round((year * sum(ev.slice(0, k))) / total);
+  return at === use.length - 1 ? year - upto(at) : upto(at + 1) - upto(at);
 }
 // A percentage agreement is always worked out on both bases. `basis` picks the one that is charged.
 export function percentBoth(rule, sales, vat) {

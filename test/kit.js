@@ -18,7 +18,7 @@ export class Client {
   async get(id) { return (await this.all()).get(id); }
   async rev(id) { return (await this.get(id)).rev; }
 }
-export const count = (o = {}, packs = {}) => ({ singles: { ...Object.fromEntries(DENOMS.map(d => [d, 0])), ...o }, packs: { cup1000: 0, cup500: 0, cup100: 0, ...packs } });
+export const count = (o = {}, packs = {}) => ({ singles: { ...Object.fromEntries(DENOMS.map(d => [d, 0])), ...o }, packs: { cup1000: 0, cup500: 0, cup100: 0, roll1000: 0, roll500: 0, roll100: 0, ...packs } });
 export async function world({ latency = 0, stations = 2, bars = 1, method = 'station' } = {}) {
   const e = await env(latency), o = await new Client(e).signup('owner@t.co', 'Owner'); o.biz = (await o.raw('POST', '/api/business', { name: 'Biz' })).body.id;
   const company = (await o.do('company.save', { name: 'Co' })).id, venue = (await o.do('venue.save', { name: 'V1', companyId: company, cashMethod: method, floatPer: { 1000: 10 }, floatTarget: 20 })).id, barIds = [];
