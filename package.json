@@ -1,0 +1,13 @@
+{
+  "name": "orchestra-os",
+  "version": "0.39.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/node.js",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/seed.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "restore": "node --disable-warning=ExperimentalWarning scripts/restore.js"
+  }
+}
