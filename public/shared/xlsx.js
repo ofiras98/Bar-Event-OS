@@ -54,16 +54,16 @@ export async function readXlsx(u8) {
 }
 const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
 const crc = u8 => { let c = ~0; for (const b of u8) c = CRC[(c ^ b) & 255] ^ (c >>> 8); return ~c >>> 0; };
+const put = (n, list) => { const v = new DataView(new ArrayBuffer(n)); for (const [o, x, s] of list) s === 4 ? v.setUint32(o, x, true) : v.setUint16(o, x, true); return new Uint8Array(v.buffer); };
+const glue = parts => { const out = new Uint8Array(parts.reduce((t, x) => t + x.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+// One stored file at a time: its header now, and its directory entry for the end of the archive.
+export function zipHead(name, d, off) {
+  const n = enc.encode(name), c = crc(d);
+  return { head: glue([put(30, [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x800, 2], [12, 0x21, 2], [14, c, 4], [18, d.length, 4], [22, d.length, 4], [26, n.length, 2]]), n]), dir: glue([put(46, [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x800, 2], [14, 0x21, 2], [16, c, 4], [20, d.length, 4], [24, d.length, 4], [28, n.length, 2], [42, off, 4]]), n]) };
+}
+export function zipDir(list, off) { const d = glue(list.map(x => x.dir)); return glue([d, put(22, [[0, 0x06054b50, 4], [8, list.length, 2], [10, list.length, 2], [12, d.length, 4], [16, off, 4]])]); }
 function zip(files) {
-  const parts = [], dir = []; let off = 0;
-  for (const [name, text] of files) {
-    const n = enc.encode(name), d = enc.encode(text), h = new DataView(new ArrayBuffer(30)), c = crc(d);
-    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x800, 2], [12, 0x21, 2], [14, c, 4], [18, d.length, 4], [22, d.length, 4], [26, n.length, 2]].forEach(([o, v, s]) => (s === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
-    const e = new DataView(new ArrayBuffer(46)); [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x800, 2], [14, 0x21, 2], [16, c, 4], [20, d.length, 4], [24, d.length, 4], [28, n.length, 2], [42, off, 4]].forEach(([o, v, s]) => (s === 4 ? e.setUint32(o, v, true) : e.setUint16(o, v, true)));
-    parts.push(new Uint8Array(h.buffer), n, d); dir.push(new Uint8Array(e.buffer), n); off += 30 + n.length + d.length;
-  }
-  const dl = dir.reduce((t, x) => t + x.length, 0), end = new DataView(new ArrayBuffer(22)); [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, dl, 4], [16, off, 4]].forEach(([o, v, s]) => (s === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true)));
-  const all = [...parts, ...dir, new Uint8Array(end.buffer)], out = new Uint8Array(all.reduce((t, x) => t + x.length, 0)); let o = 0; for (const p of all) { out.set(p, o); o += p.length; } return out;
+  const parts = [], dir = []; let off = 0; for (const [name, text] of files) { const d = enc.encode(text), x = zipHead(name, d, off); parts.push(x.head, d); dir.push(x); off += x.head.length + d.length; } return glue([...parts, zipDir(dir, off)]);
 }
 const esc = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export function writeXlsx(sheets) {

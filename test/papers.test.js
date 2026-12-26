@@ -1,0 +1,46 @@
+// Every invoice with its photo and its order, and one folder a month for the accountant.
+import test from 'node:test'; import assert from 'node:assert/strict'; import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'; import path from 'node:path'; import { tmpdir } from 'node:os'; import { execFileSync } from 'node:child_process'; import { world, DAY } from './kit.js'; import { runBackup, copyFiles } from '../server/backup.js'; import { readXlsx } from '../public/shared/xlsx.js';
+const eq = assert.deepEqual, code = r => r.error?.code; let k = 0; const M = DAY.slice(0, 7);
+async function setup() {
+  const w = await world(); w.it = await w.product({ name: 'וודקה 700' }, { casePrice: 5000 }); w.photo = async (c = w.o, x = {}) => (await c.raw('POST', '/api/files?biz=' + w.o.biz, { name: 'a.jpg', mime: 'image/jpeg', data: Buffer.from('photo ' + ++k).toString('base64'), ...x })).body.id;
+  w.inv = async (x = {}) => (await w.o.do('invoice.save', { companyId: w.company, supplierId: w.supplier, number: 'A' + ++k, date: DAY, lines: [{ venueId: w.venue, productId: w.it.product, label: 'v', qty: 10, price: 5000 }], ...x })).id; w.bill = async (x = {}) => (await w.inv({ lines: [{ venueId: w.venue, label: 'חשמל', qty: 1, price: 10000 }], ...x })); w.rev = async id => (await w.o.get(id)).rev;
+  w.up = async (type, id, x = {}, c = w.o) => c.try(type, { id, baseRev: await w.rev(id), ...x }); return w;
+}
+test('no photo or no order: the invoice cannot be approved or paid', async () => {
+  const w = await setup(), id = await w.bill(); await w.up('invoice.finish', id); eq(code(await w.up('invoice.approve', id)), 'photo'); eq(code(await w.o.try('payment.add', { targetId: id, amount: 100, date: DAY })), 'photo');
+  assert(code(await w.up('invoice.docs', id, { file: 'fil_made_up' }))); assert(code(await w.up('invoice.docs', id, { file: await w.photo(w.o, { mime: 'text/csv' }) }))); const a = await w.member('accounting'); assert(code(await w.up('invoice.docs', id, { file: await w.photo(a) })), 'a photo that someone else uploaded');
+  await w.up('invoice.docs', id, { file: await w.photo() }); eq(code(await w.up('invoice.approve', id)), 'order'); await w.up('invoice.docs', id, { noOrderReason: 'חשבון חשמל' }); eq(code(await w.up('invoice.approve', id)), undefined); eq((await w.o.do('payment.add', { targetId: id, amount: 100, date: DAY })).balance, 11700);
+  eq(code(await w.up('invoice.docs', id, { file: await w.photo() })), 'sealed'); eq(code(await w.up('invoice.docs', id, { noOrderReason: '' })), 'order');
+  const fake = await w.bill({ file: 'fil_made_up' }); await w.up('invoice.finish', fake); eq(code(await w.up('invoice.approve', fake)), 'photo', 'an invented file id is not a photo');
+});
+test('the order is linked by itself through the delivery, and the photo taken on arrival is reused', async () => {
+  const w = await setup(), ord = (await w.o.do('order.save', { venueId: w.venue, supplierId: w.supplier, delivery: DAY, lines: [{ itemId: w.it.item, cases: 10 }] })).id; await w.o.do('order.approve', { id: ord, baseRev: 1 });
+  const id = await w.inv({ number: '77' }); eq(code(await w.up('invoice.docs', id, { orderIds: [ord] })), 'invalid', 'not sent yet'); await w.o.do('order.sent', { id: ord, how: 'phone', baseRev: 2 });
+  const file = await w.photo(), rc = (await w.o.do('receipt.save', { venueId: w.venue, zone: w.zone, supplierId: w.supplier, orderId: ord, date: DAY, docNumber: '77', docType: 'invoice', file, lines: [{ itemId: w.it.item, orderLineId: (await w.o.get(ord)).data.lines[0].id, delivered: 10, ok: 10 }] })).id; await w.o.do('receipt.approve', { id: rc, baseRev: 1 });
+  eq((await w.o.q('paperwork', { month: M })).invoice.map(x => [x.id, x.value]), [[rc, 50000]]); await w.o.do('invoice.auto', { id, baseRev: await w.rev(id) }); const d = (await w.o.get(id)).data; eq([d.match, d.orderIds, d.file], ['done', [ord], file]); eq(code(await w.up('invoice.approve', id)), undefined); const g = await w.o.q('paperwork', { month: M }); eq([g.photo, g.order, g.invoice, g.count], [[], [], [], 1]);
+});
+test('one invoice may cover several orders, but only orders of the same supplier', async () => {
+  const w = await setup(), mk = async s => { const o = (await w.o.do('order.save', { venueId: w.venue, supplierId: w.supplier, delivery: DAY, lines: [{ itemId: w.it.item, cases: 1 }] })).id; await w.o.do('order.approve', { id: o, baseRev: 1 }); await w.o.do('order.sent', { id: o, how: 'x', baseRev: 2 }); return o; }, a = await mk(), b = await mk(), id = await w.inv(); eq(code(await w.up('invoice.docs', id, { orderIds: [a, b, a] })), undefined); eq((await w.o.get(id)).data.orderIds, [a, b]);
+  const s2 = (await w.o.do('supplier.save', { name: 'Other' })).id, other = await w.inv({ supplierId: s2 }); assert(code(await w.up('invoice.docs', other, { orderIds: [a] }))); assert(code(await w.up('invoice.docs', id, { orderIds: 'x' }))); 
+});
+test('the monthly folder: every page under company and supplier, and a list of what is missing', async () => {
+  const w = await setup(), s2 = (await w.o.do('supplier.save', { name: 'A/B: "ספק"' })).id, f = await w.photo(), pdf = await w.photo(w.o, { mime: 'application/pdf' }); await w.bill({ number: '10/1', file: f }); await w.bill({ number: '10', supplierId: s2, file: pdf }); await w.bill({ number: 'nophoto' }); await w.bill({ number: 'old', date: '2026-01-15', file: await w.photo() }); 
+  const r = await w.o.raw('GET', `/api/export/documents?biz=${w.o.biz}&month=${M}`); eq(r.status, 200); const dir = mkdtempSync(path.join(tmpdir(), 'orc-')); try {
+    const { handle } = await import('../server/app.js'), res = await handle(new Request(`http://x/api/export/documents?biz=${w.o.biz}&month=${M}`, { headers: { cookie: w.o.cookie } }), w.e), z = path.join(dir, 'm.zip'); eq(res.headers.get('content-type'), 'application/zip'); writeFileSync(z, Buffer.from(await res.arrayBuffer()));
+    const names = JSON.parse(execFileSync('python3', ['-I', '-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;z.extract("סיכום החודש.xlsx",sys.argv[2]);print(json.dumps({n:z.read(n)[:8].decode("latin1") for n in z.namelist()}))', z, dir]).toString()), ks = Object.keys(names); eq(ks.length, 3); assert(ks.some(n => /\/Sup[^/]*\/.* 10 1\.jpg$/.test(n)), ks.join()); assert(ks.some(n => /\/A B ספק\/.* 10\.pdf$/.test(n)), ks.join()); assert(names[ks[0]].startsWith('photo'));
+    const { readFileSync } = await import('node:fs'), sh = (await readXlsx(new Uint8Array(readFileSync(path.join(dir, 'סיכום החודש.xlsx'))))).find(s => s.name === 'מה חסר'); assert(JSON.stringify(sh.rows).includes('nophoto'));
+  } finally { rmSync(dir, { recursive: true }); }
+  const b = await w.member('bartender'); eq((await b.raw('GET', `/api/export/documents?biz=${w.o.biz}&month=${M}`)).status, 403); eq((await b.raw('GET', `/api/q/paperwork?biz=${w.o.biz}&month=${M}`)).status, 403); eq((await w.o.raw('GET', `/api/export/documents?biz=${w.o.biz}&month=2026-13`)).status, 422);
+});
+test('photos are copied once, checked, and come back after a restore', async () => {
+  const w = await setup(), f1 = await w.photo(), f2 = await w.photo(); await w.bill({ file: f1 }); w.e.db.batch = (b => l => b(l))(w.e.db.batch); let puts = []; const put = w.e.store.put; w.e.store.put = async (n, b) => { puts.push(n); return put(n, b); };
+  const r = await runBackup(w.e, w.o.biz); assert(r.ok && r.verified, r.error); eq(puts.filter(n => n.includes('/files/')).length, 2); puts = []; assert((await runBackup(w.e, w.o.biz)).ok); eq(puts.filter(n => n.includes('/files/')).length, 0); void f2;
+  await w.photo(); await w.photo(); eq(await copyFiles(w.e, w.o.biz, 1), 1); eq(await copyFiles(w.e, w.o.biz), 0);
+  const dir = mkdtempSync(path.join(tmpdir(), 'orc-')); try { mkdirSync(path.join(dir, 'files')); let main; for (const [n, b] of w.e.blobs) { if (n.includes('/files/')) writeFileSync(path.join(dir, 'files', path.basename(n)), b); else writeFileSync((main = path.join(dir, path.basename(n))), b); } const out = path.join(dir, 'new.sqlite'), run = o => JSON.parse(execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/restore.js', main, o], { env: { ...process.env, BACKUP_KEY: 'test-key' }, stdio: ['ignore', 'pipe', 'ignore'] })); const x = run(out); eq([x.photos, x.missing], [2, []]);
+    const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(out); assert(Buffer.from(db.prepare('SELECT data FROM files WHERE id=?').get(f1).data, 'base64').toString().startsWith('photo')); db.close(); rmSync(path.join(dir, 'files', f1 + '.orc')); assert.throws(() => run(out + '2'), 'a missing photo is reported, not hidden');
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('at the start of a month the owner hears once that the folder is ready and what is missing', async () => {
+  const w = await setup(), { tick } = await import('../server/app.js'), day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date()), last = new Date(Date.parse(day.slice(0, 7) + '-01T12:00:00Z') - 864e5).toISOString().slice(0, 10); await w.bill({ date: last }); await tick(w.e); await tick(w.e); await w.o.all(); eq(w.o.notes.filter(n => /תיקיית החשבוניות/.test(n.title)).length, day.slice(8) <= '05' ? 1 : 0);
+});

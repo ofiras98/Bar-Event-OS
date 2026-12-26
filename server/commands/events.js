@@ -1,3 +1,4 @@
+import { hasPhoto } from '../docs.js';
 import { need, fail, uid } from '../tx.js';
 import { str, isDate, int, venueOf, assignable, subs, weight } from './org.js';
 import { goodsFor, requestLines, requestText } from './prep.js';
@@ -262,7 +263,7 @@ export const events = {
   },
   async 'payment.add'(tx, p, a) {
     const amount = int(p.amount, 'סכום', { min: 1 }); need(isDate(p.date), 'צריך תאריך'); const t = await tx.must(p.targetId, null, 'המסמך'); need(['deal', 'invoice'].includes(t.type), 'אי אפשר לשייך לכאן תשלום');
-    a.require('fin.edit', { venue: t.venue, amount: t.type === 'invoice' ? amount : undefined });
+    a.require('fin.edit', { venue: t.venue, amount: t.type === 'invoice' ? amount : undefined }); if (t.type === 'invoice') need(await hasPhoto(tx, t), 'חסר צילום של החשבונית. בלי צילום אי אפשר לרשום תשלום.', 'photo');
     const paid = sum(await tx.list('payment', { parent: t.id }), x => x.data.amount);
     const total = t.type === 'deal' ? (t.data.charge ? t.data.charge.total : t.data.approval ? t.data.quotes.find(q => q.v === t.data.approval.v).total : 0) : t.data.gross - (t.data.credited || 0);
     need(paid + amount <= total, `הסכום גבוה מהיתרה הפתוחה (₪${(total - paid) / 100})`, 'over');

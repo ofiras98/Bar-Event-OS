@@ -3,7 +3,7 @@ import { readFile, mkdir, writeFile, stat } from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
-import { promisify } from 'node:util'; import { gzip as gz } from 'node:zlib';
+import { promisify } from 'node:util'; import { Readable } from 'node:stream'; import { pipeline } from 'node:stream/promises'; import { gzip as gz } from 'node:zlib';
 import { nodeDb } from './db.js';
 import { handle, tick } from './app.js';
 import { docReader } from './reader.js';
@@ -21,7 +21,7 @@ export function serve(env, port = 0, host = '127.0.0.1') {
       if (url.pathname.startsWith('/api/')) {
         const chunks = []; let n = 0; for await (const c of rq) { n += c.length; if (n > 3.2e6) { rs.writeHead(413).end(); return; } chunks.push(c); }
         if (process.env.TRUST_PROXY && rq.headers['x-forwarded-proto'] === 'https') url.protocol = 'https:';
-        const r = await handle(new Request(url, { method: rq.method, headers: Object.entries(rq.headers).filter(([, v]) => typeof v === 'string'), body: n ? Buffer.concat(chunks) : undefined }), env); const hd = Object.fromEntries(r.headers); let out = Buffer.from(await r.arrayBuffer()); if (out.length > 1400 && /json/.test(hd['content-type']) && /\bgzip\b/.test(rq.headers['accept-encoding'] || '')) { out = await gzip(out); hd['content-encoding'] = 'gzip'; hd.vary = 'accept-encoding'; } rs.writeHead(r.status, hd); rs.end(out); return;
+        const r = await handle(new Request(url, { method: rq.method, headers: Object.entries(rq.headers).filter(([, v]) => typeof v === 'string'), body: n ? Buffer.concat(chunks) : undefined }), env); const hd = Object.fromEntries(r.headers); if (hd['content-type'] === 'application/zip') { rs.writeHead(r.status, hd); await pipeline(Readable.fromWeb(r.body), rs).catch(() => rs.destroy()); return; } let out = Buffer.from(await r.arrayBuffer()); if (out.length > 1400 && /json/.test(hd['content-type']) && /\bgzip\b/.test(rq.headers['accept-encoding'] || '')) { out = await gzip(out); hd['content-encoding'] = 'gzip'; hd.vary = 'accept-encoding'; } rs.writeHead(r.status, hd); rs.end(out); return;
       }
       let want; try { want = decodeURIComponent(url.pathname); } catch { want = '\0'; } if (want.includes('\0')) { rs.writeHead(400).end(); return; } let f = path.normalize(path.join(root, want)); if (f !== root && !f.startsWith(root + path.sep)) { rs.writeHead(404).end(); return; } if (f === root || !path.extname(f)) f = path.join(root, 'index.html');
       const b = await asset(f), zip = b.zip && /\bgzip\b/.test(rq.headers['accept-encoding'] || ''); if (rq.headers['if-none-match'] === b.tag) { rs.writeHead(304, { etag: b.tag }).end(); return; } rs.writeHead(200, { ...(zip ? { 'content-encoding': 'gzip' } : {}), etag: b.tag, vary: 'accept-encoding', 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': f.includes('/fonts/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' }).end(zip ? b.zip : b.raw);
