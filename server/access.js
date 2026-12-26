@@ -70,7 +70,8 @@ const V = {
   equipCount: (a, d, r) => a.has('equip.manage') || r.created_by === a.id,
   summary: a => a.any(['event.run', 'event.approve']),
   thread: (a, d) => a.has('comm') && (!d.confidential || a.has('pay.view') || d.owner === a.id),
-  message: a => a.has('comm'), integration: a => a.has('integrations'), importJob: a => a.any(['integrations', 'catalog']),
+  message: a => a.has('comm'),
+  agentSet: (a, d) => (a.any(['policy', 'comm']) ? true : { on: d.on }), agentAction: (a, d) => a.owner || d.by === a.id || d.for === a.id, integration: a => a.has('integrations'), importJob: a => a.any(['integrations', 'catalog']),
   sales: a => a.any(['fin.view', 'cash.manage']), histCount: a => a.any(['fin.view', 'cash.manage']),
 };
 export function view(a, r) {

@@ -10,6 +10,8 @@ import { runBackup, copyFiles } from './backup.js';
 import { gaps, gapCount, folder } from './docs.js';
 import { readDoc, draftOf, waiting, maySee } from './scan.js';
 import { addDays, monthOf, addMonths, sum, allocMissing } from '../public/shared/calc.js';
+import { act, askAgent, agentQ } from './agent.js';
+import { hook, flush, tidy, waQ } from './wa.js';
 import { COLUMNS } from '../public/shared/template.js';
 import { writeXlsx } from '../public/shared/xlsx.js';
 
@@ -32,6 +34,7 @@ const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, MONTH_RE = /^\d{
 const jsonOf = s => { try { const v = JSON.parse(s); if (v && typeof v === 'object') return v; } catch { /* falls through */ } throw new Err('invalid', 'הבקשה לא תקינה', 400); };
 const period = q => { need(/^\d{4}-(0[1-9]|1[0-2])$/.test(q.month || ''), 'צריך חודש'); return { from: q.month + '-01', to: rep.lastDay(q.month), company: q.company || null }; };
 const Q = {
+  ...agentQ, ...waQ,
   async paperwork(tx, a, q) { a.require('invoice.view'); return gaps(tx, period(q), r => !!view(a, r)); },
   async scan(tx, a, q) { return draftOf(tx, a, q.id); },
   async scans(tx, a, q) { return waiting(tx, a, q.kind === 'receipt' ? 'receipt' : 'invoice'); },
@@ -80,11 +83,12 @@ async function sync(tx, a, q) {
   const since = Number(q.since) || 0, win = /^\d{4}-\d{2}-\d{2}$/.test(q.win || '') ? q.win : null, [mx] = await tx.db.all('SELECT COALESCE(max(seq),0) s FROM records WHERE biz=?', [tx.biz]);
   const rows = mx.s > since ? await tx.db.all(`SELECT * FROM records WHERE biz=? AND seq>? ${win ? 'AND (day IS NULL OR day>=? OR live=1)' : ''} ORDER BY seq LIMIT 800`, win ? [tx.biz, since, win] : [tx.biz, since]) : [], records = [], gone = []; for (const r of rows.map(parse)) { const v = view(a, r); if (v) records.push(pub(r, v)); else if (!win) gone.push(r.id); }
   const full = rows.length === 800, notes = await tx.db.all('SELECT id,title,link,level,at,read_at FROM outbox WHERE biz=? AND member=? ORDER BY at DESC LIMIT 40', [tx.biz, a.id]);
-  return { policy: a.policy, seq: full ? rows.at(-1).seq : Math.max(mx.s, since), more: full, records, gone, notes, me: { id: a.id, name: a.m.name, role: a.m.role, perms: [...a.set], owner: a.owner, venues: a.m.venues || [], bars: a.m.bars || [], limit: a.m.limit ?? null, mfa: a.mfa, scan: !!tx.env?.reader }, today: a.today };
+  return { policy: a.policy, seq: full ? rows.at(-1).seq : Math.max(mx.s, since), more: full, records, gone, notes, me: { id: a.id, name: a.m.name, role: a.m.role, perms: [...a.set], owner: a.owner, venues: a.m.venues || [], bars: a.m.bars || [], limit: a.m.limit ?? null, mfa: a.mfa, scan: !!tx.env?.reader, agent: tx.env?.brain?.kind || null, wa: tx.env?.wa?.kind || null }, today: a.today };
 }
 export async function handle(req, env) {
   const url = new URL(req.url), path = url.pathname, q = Object.fromEntries(url.searchParams), { db } = env;
   try {
+    if (path === '/api/wa') return await hook(req, env, Q);
     let body = null;
     if (req.method === 'POST') { if (req.headers.get('x-orchestra') !== '1' || !/^application\/json/.test(req.headers.get('content-type') || '')) throw new Err('origin', 'בקשה לא תקינה', 400); if (Number(req.headers.get('content-length')) > 3e6) throw new Err('size', 'הבקשה גדולה מדי', 413); const raw = await req.text(); if (raw.length > 3e6) throw new Err('size', 'הבקשה גדולה מדי', 413); try { body = JSON.parse(raw); } catch { throw new Err('json', 'בקשה לא תקינה', 400); } } else if (req.method !== 'GET') throw new Err('method', 'לא נתמך', 405);
     if (path === '/api/health') { await db.all('SELECT 1'); return json({ ok: true }); }
@@ -97,7 +101,7 @@ export async function handle(req, env) {
     if (path === '/api/business' && body) { const id = uid('biz'), tx = new Tx(db, id, null, new Date().toISOString(), 'business.create'); const r = await createBusiness(tx, s, body); await db.batch(tx.statements()); return json(r); }
     if (path === '/api/claim' && body) {
       for (let i = 0; i < 6; i++) { const [ix] = await db.all('SELECT member FROM member_index WHERE biz=? AND email=? AND account IS NULL', [body.biz, s.email]); need(ix, 'אין פרופיל שממתין לדוא״ל הזה'); const tx = new Tx(db, body.biz, ix.member, new Date().toISOString(), 'member.claim'); const m = await tx.must(ix.member, 'member'); tx.set(m, { account: s.id, status: 'pending', claimedName: s.name }); tx.extra.push(['UPDATE member_index SET account=? WHERE biz=? AND member=? AND account IS NULL', [s.id, body.biz, ix.member]]); for (const o of await tx.list('member')) if (o.data.role === 'role_owner' && o.data.status === 'active') tx.notify({ member: o.id, title: `${m.data.name} מבקש/ת גישה`, link: '#/settings/people', level: 'attention' }); try { await db.batch(tx.statements()); return json({ ok: true }); } catch (e) { if (!isRace(e)) throw e; } } throw new Err('busy', 'נסו שוב', 503); }
-    if (path === '/api/cmd' && body) { try { return json(await runCommand(db, s, body)); } catch (e) { if (e instanceof Err && e.status === 403) await db.batch([['INSERT INTO log(biz,at,actor,cmd,rid,result) VALUES(?,?,?,?,?,?)', [String(body.businessId || ''), new Date().toISOString(), s.id, String(body.type).slice(0, 60), String(body.requestId || '').slice(0, 80), e.code]]]); throw e; } }
+    if (path === '/api/cmd' && body) { try { const r = await runCommand(db, s, body); if (String(body.type).startsWith('wa.')) await flush(env, body.businessId); return json(r); } catch (e) { if (e instanceof Err && e.status === 403) await db.batch([['INSERT INTO log(biz,at,actor,cmd,rid,result) VALUES(?,?,?,?,?,?)', [String(body.businessId || ''), new Date().toISOString(), s.id, String(body.type).slice(0, 60), String(body.requestId || '').slice(0, 80), e.code]]]); throw e; } }
     if (path === '/api/group') { const m = await me(db, s), out = []; for (const b of m.businesses) { try { const [tx, a] = await bizTx(db, s, b.id); if (!a.has('group.view') || !a.has('fin.view') || a.m.venues?.length) continue; const r = await rep.pnl(tx, { from: q.month + '-01', to: rep.lastDay(q.month) }, a.today); out.push({ id: b.id, name: b.name, gross: r.revenue.gross, net: r.revenue.net, profit: r.profit, partial: r.partial, foodCost: r.foodCost, laborCost: r.laborCost, owed: r.commitments.owed }); } catch (e) { if (!(e instanceof Err)) throw e; } } return json(out); }
     const [tx, a] = await bizTx(db, s, q.biz || body?.biz); tx.env = env;
     if (path === '/api/sync') return json(await sync(tx, a, q));
@@ -106,6 +110,7 @@ export async function handle(req, env) {
     if (path === '/api/read' && body) { await db.batch([['UPDATE outbox SET read_at=?, status=? WHERE biz=? AND member=? AND read_at IS NULL', [tx.now, 'read', tx.biz, a.id]]]); return json({ ok: true }); }
     if (path === '/api/backup' && body) { a.require('restore'); return json(await runBackup(env, tx.biz, a.id)); }
     if (path === '/api/scan' && body) { const id = await readDoc(tx, a, env, body); return json({ id, draft: await draftOf(tx, a, id) }); }
+    if (path === '/api/agent' && body) return json(await askAgent(tx, a, env, Q, body));
     if (path === '/api/files' && body) { need(MIME.test(body.mime || ''), 'סוג הקובץ לא נתמך. אפשר תמונה, PDF, Excel או CSV.'); let u8; try { u8 = Uint8Array.from(atob(body.data), c => c.charCodeAt(0)); } catch { throw new Err('file', 'הקובץ פגום'); } need(u8.length && u8.length <= 1.3e6, 'הקובץ גדול מדי (עד 1.3MB)'); const id = uid('fil'); await db.batch([['INSERT INTO files(id,biz,name,mime,size,sha,data,by,at) VALUES(?,?,?,?,?,?,?,?,?)', [id, tx.biz, String(body.name || 'file').slice(0, 160), body.mime, u8.length, await auth.sha256(u8), body.data, a.id, tx.now]]]); return json({ id }); }
     if (path.startsWith('/api/files/')) { const [f] = await db.all('SELECT * FROM files WHERE biz=? AND id=?', [tx.biz, path.slice(11)]); const r = f?.rec ? await tx.get(f.rec) : null; if (!f || !(f.rec ? r && view(a, r) : f.by === a.id || (await db.all("SELECT kind,by FROM scans WHERE biz=? AND status='ok' AND instr(files,?)>0", [tx.biz, JSON.stringify(f.id)])).some(x => maySee(a, x)))) throw new Err('missing', 'הקובץ לא נמצא', 404); return new Response(Uint8Array.from(atob(f.data), c => c.charCodeAt(0)), { headers: { 'content-type': f.mime, 'content-disposition': `${/^image\/(jpeg|png|webp)/.test(f.mime) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } }); }
     throw new Err('missing', 'לא נמצא', 404);
@@ -120,6 +125,7 @@ export async function tick(env) {
     try {
       const tx = new Tx(env.db, id, 'system', new Date().toISOString(), 'tick'), b = await tx.get(id), d = today(b.data.tz), owners = (await tx.list('member')).filter(m => m.data.role === 'role_owner' && m.data.status === 'active');
       for (const t of await tx.list('task')) if (t.data.due && t.data.due <= d && !['approved', 'cancelled'].includes(t.data.status)) { const link = '#/tasks/' + t.id, title = 'משימה באיחור: ' + t.data.title; tx.notify({ member: t.data.assignee, title: t.data.due === d ? 'משימה להיום: ' + t.data.title : title, link, level: 'attention', dedupe: `due:${t.id}:${d}` }); if (t.data.due <= addDays(d, -2)) tx.notify({ member: t.data.approver || t.created_by, title, link, level: 'attention', dedupe: `esc1:${t.id}:${t.data.due}` }); if (t.data.due <= addDays(d, -4)) for (const o of owners) tx.notify({ member: o.id, title, link, level: 'blocking', dedupe: `esc2:${t.id}:${t.data.due}:${o.id}` }); }
+      await tidy(env, id); for (const x of await tx.list('agentAction', { until: addDays(d, -14) })) if (x.data.status === 'waiting') await act(env.db, id, 'agent.expire', async t => { const r = await t.get(x.id); if (r.data.status !== 'waiting') return false; t.set(r, { status: 'expired' }); }, 'system');
       for (const x of await tx.list('asset')) if (x.data.serviceNext && x.data.serviceNext <= d && x.data.owner) tx.notify({ member: x.data.owner, title: 'תחזוקה נדרשת: ' + x.data.name, link: '#/equipment/' + x.id, level: 'attention', dedupe: `svc:${x.id}:${x.data.serviceNext}` });
       for (const i of await tx.list('supplierItem')) if (i.data.validTo && i.data.validTo <= addDays(d, 14)) for (const o of owners) tx.notify({ member: o.id, title: 'הסכם ספק עומד לפוג', link: '#/catalog', dedupe: `agr:${i.id}:${i.data.validTo}:${o.id}` });
       if (d.slice(8) <= '05') { const m = monthOf(addDays(d.slice(0, 7) + '-01', -1)), g = await gaps(tx, { from: m + '-01', to: rep.lastDay(m) }), miss = gapCount(g); if (g.count || miss) for (const o of (await tx.list('member')).filter(x => ['role_owner', 'role_accounting'].includes(x.data.role) && x.data.status === 'active' && !x.data.venues?.length)) tx.notify({ member: o.id, title: miss ? `תיקיית החשבוניות של החודש שעבר מוכנה. חסרים ${miss} מסמכים או קישורים` : 'תיקיית החשבוניות של החודש שעבר מוכנה ומלאה', link: '#/invoices/papers', level: miss ? 'attention' : 'info', dedupe: `papers:${m}:${o.id}` }); }

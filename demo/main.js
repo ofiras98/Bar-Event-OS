@@ -1,8 +1,9 @@
 import { openDb, saved } from './env.js';
 import { handle, tick } from '../server/app.js';
 import { fill } from '../scripts/demo-data.js';
-import { samples, sampleReader } from '../scripts/sample-docs.js'; import { DAY } from '../test/kit.js'; import { drawDoc } from './paper.js';
+import { samples, sampleReader } from '../scripts/sample-docs.js'; import { DAY } from '../test/kit.js'; import { drawDoc } from './paper.js'; import { sampleBrain, sampleWa } from '../scripts/sample-agent.js';
 globalThis.__sampleDoc = n => drawDoc(samples(DAY)[n], ['invoice-1.jpg', 'invoice-2.jpg', 'note.jpg'][n]);
+globalThis.__waSample = { people: [['new', 'מישהו חדש'], ['972500000011', 'תמר, שכבר כתבה'], ['972500000012', 'איתי, עובד'], ['972500000001', 'מיכל, לקוחה']], send: async (who, text) => { const p = who === 'new' ? '9725' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0') : who, jobs = []; env.defer = x => jobs.push(x); await env.wa.message(p, who === 'new' ? 'פונה חדש' : who === '972500000011' ? 'תמר' : who === '972500000012' ? 'איתי' : 'מיכל', text); await Promise.all(jobs); } };
 const PASS = 'correct-horse-9', USERS = [['owner', 'בעל העסק'], ['event', 'מנהלת אירוע'], ['bar', 'מנהל בר'], ['bartender', 'ברמן'], ['accounting', 'הנהלת חשבונות'], ['counter', 'סופר קופות'], ['receiver', 'מקבל סחורה'], ['buyer', 'מנהל רכש']];
 const $ = s => document.querySelector(s), say = (t, w) => { if (!$('#wait')) return; $('#wait p').textContent = t; if (w) $('#wait i').style.width = w + '%'; };
 let env, cookie = '', stores = new Map(), timer = 0, app, store;
@@ -23,11 +24,11 @@ addEventListener('click', async e => {
 }, true);
 async function start() {
   const SQL = await globalThis.initSqlJs(); const old = await saved.get(); let n = 0;
-  const make = b => ({ db: openDb(SQL, b, () => { if (app) keep(); else say('מכין ערב לדוגמה…', Math.min(97, ++n / 4.8)); }), store: { put: async (k, v) => stores.set(k, v), get: async k => stores.get(k) }, storeKind: 'דמו', backupKey: 'demo', reader: sampleReader(DAY, 1200), emptyDb: async () => openDb(SQL) });
+  const make = b => { const e = { brain: sampleBrain(700), wa: sampleWa(r => handle(r, e), 1500), db: openDb(SQL, b, () => { if (app) keep(); else say('מכין ערב לדוגמה…', Math.min(97, ++n / 5.6)); }), store: { put: async (k, v) => stores.set(k, v), get: async k => stores.get(k) }, storeKind: 'דמו', backupKey: 'demo', reader: sampleReader(DAY, 1200), emptyDb: async () => openDb(SQL) }; return e; };
   if (old) { try { env = make(old); await login('owner'); } catch { env = null; } }
-  if (!env) { env = make(); await fill(env); await tick(env); await login('owner'); saved.put(env.db.bytes()); }
+  if (!env) { env = make(); env.brain = sampleBrain(); env.wa = sampleWa(r => handle(r, env)); await fill(env); env = Object.assign(make(env.db.bytes()), { store: env.store }); await tick(env); await login('owner'); saved.put(env.db.bytes()); }
   $('#who').replaceChildren(...USERS.map(([v, l]) => new Option(l, v))); $('#who').onchange = e => as(e.target.value).catch(x => note(x.message));
-  $('#again').onclick = async () => { const b = $('#again'); if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'למחוק את מה ששיניתי?'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'להתחיל מחדש'; }, 4000); return; } store.stop(); clearTimeout(timer); b.disabled = true; b.textContent = 'מכין…'; env = null; const keepApp = app; app = null; env = make(); await fill(env); app = keepApp; cookie = ''; await as('owner'); keep(); b.disabled = false; b.dataset.sure = ''; b.textContent = 'להתחיל מחדש'; };
+  $('#again').onclick = async () => { const b = $('#again'); if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'למחוק את מה ששיניתי?'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'להתחיל מחדש'; }, 4000); return; } store.stop(); clearTimeout(timer); b.disabled = true; b.textContent = 'מכין…'; env = null; const keepApp = app; app = null; env = make(); env.brain = sampleBrain(); env.wa = sampleWa(r => handle(r, env)); await fill(env); env = make(env.db.bytes()); app = keepApp; cookie = ''; await as('owner'); keep(); b.disabled = false; b.dataset.sure = ''; b.textContent = 'להתחיל מחדש'; };
   if (!location.hash.startsWith('#/')) location.hash = '#/home';
   store = await import('/js/store.js'); app = await import('/js/app.js'); $('#wait').remove(); $('#demo').hidden = false;
 }

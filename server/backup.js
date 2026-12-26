@@ -1,7 +1,7 @@
 // Encrypted copy of one business, stored outside the database and proven by loading it into an empty one.
 import { sha256 } from './auth.js';
 import { uid, Err, need } from './tx.js';
-const TABLES = ['records', 'record_versions', 'uniques', 'moves', 'requests', 'outbox', 'files', 'member_index', 'log', 'scans'];
+const TABLES = ['records', 'record_versions', 'uniques', 'moves', 'requests', 'outbox', 'files', 'member_index', 'log', 'scans', 'agent_runs', 'chat'];
 const pipe = async (u8, s) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(s)).arrayBuffer());
 async function key(secret) { return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)), 'AES-GCM', false, ['encrypt', 'decrypt']); }
 // Photos are copied once, each into its own encrypted file. The daily copy only lists them, so it stays small however many there are.

@@ -7,12 +7,14 @@ import { promisify } from 'node:util'; import { Readable } from 'node:stream'; i
 import { nodeDb } from './db.js';
 import { handle, tick } from './app.js';
 import { docReader } from './reader.js';
+import { brainOf } from './brain.js';
+import { waOf } from './wa.js';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const gzip = promisify(gz), packed = new Map(); // static files, compressed once per change
 async function asset(f) { const s = await stat(f), k = s.mtimeMs + ':' + s.size, c = packed.get(f); if (c?.k === k) return c; const raw = await readFile(f), n = { k, raw, zip: /\.(js|mjs|css|html|svg|webmanifest)$/.test(f) ? await gzip(raw) : null, tag: `"${createHash('sha1').update(raw).digest('base64url')}"` }; packed.set(f, n); return n; }
 export const dirStore = dir => ({ put: async (n, b) => { const f = path.join(dir, n); await mkdir(path.dirname(f), { recursive: true }); await writeFile(f, b, { mode: 0o600 }); }, get: n => readFile(path.join(dir, n)) });
-export async function makeEnv({ file, backupDir, backupKey, latency, reader = docReader({ key: process.env.READER_KEY, model: process.env.READER_MODEL }) }) { return { reader, scanLimit: process.env.SCAN_LIMIT, db: await nodeDb(file, { latency }), store: backupDir ? dirStore(backupDir) : null, storeKind: backupDir ? 'תיקייה בשרת' : null, backupKey, emptyDb: () => nodeDb(':memory:') }; }
+export async function makeEnv({ file, backupDir, backupKey, latency, reader = docReader({ key: process.env.READER_KEY, model: process.env.READER_MODEL }), brain = brainOf({ key: process.env.READER_KEY, model: process.env.AGENT_MODEL || process.env.READER_MODEL }), wa = waOf({ token: process.env.WA_TOKEN, phoneId: process.env.WA_PHONE_ID, secret: process.env.WA_SECRET, verify: process.env.WA_VERIFY, biz: process.env.WA_BIZ, version: process.env.WA_VERSION }) }) { return { reader, brain, wa, agentLimit: process.env.AGENT_LIMIT, scanLimit: process.env.SCAN_LIMIT, db: await nodeDb(file, { latency }), store: backupDir ? dirStore(backupDir) : null, storeKind: backupDir ? 'תיקייה בשרת' : null, backupKey, emptyDb: () => nodeDb(':memory:') }; }
 export function serve(env, port = 0, host = '127.0.0.1') {
   const root = path.resolve(import.meta.dirname, '../public');
   const srv = http.createServer(async (rq, rs) => {
