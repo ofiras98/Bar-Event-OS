@@ -218,6 +218,13 @@ export function benefitSteps(units, base, steps = [], mode = null) {
   if (mode === 'retro') return Math.round(units * s.filter(x => x.from <= Math.max(1, units)).at(-1).amount);
   return Math.round(sum(s.map((x, i) => Math.max(0, Math.min(units, (s[i + 1]?.from ?? Infinity) - 1) - (x.from - 1)) * x.amount)));
 }
+// Our exact price for one unit: from the order when there is one, otherwise from the supplier's agreement. Only the discount that is on the document, never the monthly one.
+export const unitCost = (item, ol) => { const v = ol && (ol.net ?? ol.casePrice) != null ? (ol.net ?? ol.casePrice * (1 - (item?.invoiceDiscount || 0) / 100)) / ol.caseUnits : item?.casePrice != null ? netCase(item) / item.caseUnits : null; return Number.isFinite(v) ? v : null; };
+// What a delivery should cost by our prices, against the total printed on the paper. lines: [{qty, price, doc}], returns are negative.
+export function docCheck(lines, { total = null, withVat = true, vat = 0 } = {}) {
+  const known = lines.filter(l => l.qty && (l.price ?? l.doc) != null), at = k => sum(known, l => Math.round(l.qty * (l[k] ?? l.price ?? l.doc))), ours = at('price'), typed = at('doc'), all = incVat(ours, vat), diff = total == null ? null : total - (withVat ? all : ours);
+  return { ours, vat: all - ours, gross: all, typed, typedGross: incVat(typed, vat), unpriced: lines.filter(l => l.qty && (l.price ?? l.doc) == null).length, diff, ok: diff == null ? null : Math.abs(diff) <= Math.max(100, sum(known, l => Math.abs(l.qty)) / 2) };
+}
 // Offers for the same product, compared for one needed quantity. The cost before benefits decides, the benefit is shown apart.
 export function compareOffers(units, offers) {
   return offers.map(o => {

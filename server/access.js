@@ -48,7 +48,7 @@ const V = {
   supplier: a => a.any(['buy.edit', 'buy.approve', 'receive', 'catalog', 'invoice.view', 'equip.manage']),
   supplierItem: (a, d) => a.any(['buy.edit', 'buy.approve', 'receive', 'catalog', 'invoice.view']) && (money(a) ? true : omit(d, 'casePrice', 'benefit', 'invoiceDiscount', 'discountAmount', 'steps', 'history')),
   order: (a, d) => a.any(['buy.edit', 'buy.approve', 'receive', 'invoice.view']) && (money(a) ? true : omit(lines(d, 'lines', 'casePrice', 'net'), 'total', 'freight')),
-  receipt: (a, d) => a.any(['receive', 'receive.approve', 'buy.edit', 'invoice.view']) && (money(a) ? true : lines(d, 'lines', 'docPrice', 'agreed', 'benefit')),
+  receipt: (a, d) => a.any(['receive', 'receive.approve', 'buy.edit', 'invoice.view']) && (money(a) ? true : omit(lines(d, 'lines', 'docPrice', 'agreed', 'benefit'), 'docTotal')),
   invoice: a => a.has('invoice.view'), claim: a => a.has('invoice.view'), credit: a => a.has('invoice.view'), benefit: a => a.has('invoice.view'),
   wish: a => a.any(['buy.edit', 'receive', 'stock.count', 'req.create']), settlement: a => a.has('invoice.view'), depositCount: a => a.any(['invoice.view', 'stock.manage']),
   depositMove: a => a.any(['invoice.view', 'stock.manage']),
