@@ -79,3 +79,8 @@ table.cards thead{display:none}table.cards,table.cards tbody{display:block}table
 
 /* links that stand alone are still a comfortable finger target */
 a.sm.nowrap,.li a.sm,main .card a[target=_blank]:not(.btn){display:inline-flex;align-items:center;min-height:32px}.month .ev{min-height:24px}
+.unsure>.in,.unsure .in{background:var(--amber-l);border-color:#c98a1b}.unsure>.h:last-child{color:#6b3a00}
+.scan-top{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:16px;align-items:start}.scan-ph{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:var(--r2);background:#f8fafb}.scan-ph img{display:block;width:100%;cursor:zoom-in}.scan-ph img.big{width:260%;max-width:none;cursor:zoom-out}.scan-ph a{display:block;padding:12px}
+.scan-f{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}.scan-f li{display:flex;gap:8px;align-items:flex-start}.scan-f .tag{flex:none}.scan-l{font-weight:600;gap:6px 10px}.scan-l .mut{font-weight:400}
+.scan-pick{display:flex;flex-direction:column;gap:10px}.scan-pick .btn{min-height:52px;justify-content:center}.scan-wait{text-align:center;padding:12px 0}.scan-b>.row{border-bottom:1px solid var(--line);padding-bottom:8px}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:860px){.scan-top{grid-template-columns:minmax(0,1fr)}.scan-ph{max-height:230px;order:2}}

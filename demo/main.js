@@ -1,6 +1,8 @@
 import { openDb, saved } from './env.js';
 import { handle, tick } from '../server/app.js';
 import { fill } from '../scripts/demo-data.js';
+import { samples, sampleReader } from '../scripts/sample-docs.js'; import { DAY } from '../test/kit.js'; import { drawDoc } from './paper.js';
+globalThis.__sampleDoc = n => drawDoc(samples(DAY)[n], ['invoice-1.jpg', 'invoice-2.jpg', 'note.jpg'][n]);
 const PASS = 'correct-horse-9', USERS = [['owner', 'בעל העסק'], ['event', 'מנהלת אירוע'], ['bar', 'מנהל בר'], ['bartender', 'ברמן'], ['accounting', 'הנהלת חשבונות'], ['counter', 'סופר קופות'], ['receiver', 'מקבל סחורה'], ['buyer', 'מנהל רכש']];
 const $ = s => document.querySelector(s), say = (t, w) => { if (!$('#wait')) return; $('#wait p').textContent = t; if (w) $('#wait i').style.width = w + '%'; };
 let env, cookie = '', stores = new Map(), timer = 0, app, store;
@@ -21,7 +23,7 @@ addEventListener('click', async e => {
 }, true);
 async function start() {
   const SQL = await globalThis.initSqlJs(); const old = await saved.get(); let n = 0;
-  const make = b => ({ db: openDb(SQL, b, () => { if (app) keep(); else say('מכין ערב לדוגמה…', Math.min(97, ++n / 4.8)); }), store: { put: async (k, v) => stores.set(k, v), get: async k => stores.get(k) }, storeKind: 'דמו', backupKey: 'demo', emptyDb: async () => openDb(SQL) });
+  const make = b => ({ db: openDb(SQL, b, () => { if (app) keep(); else say('מכין ערב לדוגמה…', Math.min(97, ++n / 4.8)); }), store: { put: async (k, v) => stores.set(k, v), get: async k => stores.get(k) }, storeKind: 'דמו', backupKey: 'demo', reader: sampleReader(DAY, 1200), emptyDb: async () => openDb(SQL) });
   if (old) { try { env = make(old); await login('owner'); } catch { env = null; } }
   if (!env) { env = make(); await fill(env); await tick(env); await login('owner'); saved.put(env.db.bytes()); }
   $('#who').replaceChildren(...USERS.map(([v, l]) => new Option(l, v))); $('#who').onchange = e => as(e.target.value).catch(x => note(x.message));

@@ -7,6 +7,7 @@ import { closing } from './commands/cash.js';
 import { impact } from './commands/events.js';
 import * as rep from './reports.js';
 import { runBackup } from './backup.js';
+import { readDoc, draftOf, waiting, maySee } from './scan.js';
 import { addDays, monthOf, addMonths, sum, allocMissing } from '../public/shared/calc.js';
 import { COLUMNS } from '../public/shared/template.js';
 import { writeXlsx } from '../public/shared/xlsx.js';
@@ -29,6 +30,8 @@ async function bizTx(db, s, id) { const tx = new Tx(db, id, null, new Date().toI
 const DAY_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const jsonOf = s => { try { const v = JSON.parse(s); if (v && typeof v === 'object') return v; } catch { /* falls through */ } throw new Err('invalid', 'הבקשה לא תקינה', 400); };
 const Q = {
+  async scan(tx, a, q) { return draftOf(tx, a, q.id); },
+  async scans(tx, a, q) { return waiting(tx, a, q.kind === 'receipt' ? 'receipt' : 'invoice'); },
   async pnl(tx, a, q) { need(DAY_RE.test(q.from) && DAY_RE.test(q.to), 'טווח לא תקין'); a.require('fin.view', { venue: q.venue || null }); need(q.venue || !a.m.venues?.length, 'צריך לבחור לוקיישן שבהרשאתך', 'denied'); return rep.pnl(tx, { from: q.from, to: q.to, venue: q.venue || null, company: q.company || null }, a.today); },
   async forecast(tx, a, q) { a.require('fin.view', { venue: q.venue || null }); const r = await rep.forecast(tx, { venue: q.venue || null, company: q.company || null }, a.today); return r.filter(x => a.venueOk(x.venue)); },
   async stock(tx, a, q) { need(q.venue, 'צריך לבחור לוקיישן'); need(a.any(['stock.view', 'stock.manage', 'buy.edit'], q.venue), 'אין הרשאה למלאי', 'denied'); const rows = await rep.stockState(tx, q.venue); if (!a.has('price.view')) return { rows }; const c = await rep.costs(tx, a.today); return { rows, cost: Object.fromEntries([...new Set(rows.map(r => r.product))].map(p => [p, { v: c.of(p), ok: c.verified(p) }])) }; },
@@ -68,7 +71,7 @@ async function sync(tx, a, q) {
   const since = Number(q.since) || 0, win = /^\d{4}-\d{2}-\d{2}$/.test(q.win || '') ? q.win : null, [mx] = await tx.db.all('SELECT COALESCE(max(seq),0) s FROM records WHERE biz=?', [tx.biz]);
   const rows = mx.s > since ? await tx.db.all(`SELECT * FROM records WHERE biz=? AND seq>? ${win ? 'AND (day IS NULL OR day>=? OR live=1)' : ''} ORDER BY seq LIMIT 800`, win ? [tx.biz, since, win] : [tx.biz, since]) : [], records = [], gone = []; for (const r of rows.map(parse)) { const v = view(a, r); if (v) records.push(pub(r, v)); else if (!win) gone.push(r.id); }
   const full = rows.length === 800, notes = await tx.db.all('SELECT id,title,link,level,at,read_at FROM outbox WHERE biz=? AND member=? ORDER BY at DESC LIMIT 40', [tx.biz, a.id]);
-  return { policy: a.policy, seq: full ? rows.at(-1).seq : Math.max(mx.s, since), more: full, records, gone, notes, me: { id: a.id, name: a.m.name, role: a.m.role, perms: [...a.set], owner: a.owner, venues: a.m.venues || [], bars: a.m.bars || [], limit: a.m.limit ?? null, mfa: a.mfa }, today: a.today };
+  return { policy: a.policy, seq: full ? rows.at(-1).seq : Math.max(mx.s, since), more: full, records, gone, notes, me: { id: a.id, name: a.m.name, role: a.m.role, perms: [...a.set], owner: a.owner, venues: a.m.venues || [], bars: a.m.bars || [], limit: a.m.limit ?? null, mfa: a.mfa, scan: !!tx.env?.reader }, today: a.today };
 }
 export async function handle(req, env) {
   const url = new URL(req.url), path = url.pathname, q = Object.fromEntries(url.searchParams), { db } = env;
@@ -93,8 +96,9 @@ export async function handle(req, env) {
     if (path.startsWith('/api/export/')) return await exportFile(tx, a, path.slice(12), q);
     if (path === '/api/read' && body) { await db.batch([['UPDATE outbox SET read_at=?, status=? WHERE biz=? AND member=? AND read_at IS NULL', [tx.now, 'read', tx.biz, a.id]]]); return json({ ok: true }); }
     if (path === '/api/backup' && body) { a.require('restore'); return json(await runBackup(env, tx.biz, a.id)); }
+    if (path === '/api/scan' && body) { const id = await readDoc(tx, a, env, body); return json({ id, draft: await draftOf(tx, a, id) }); }
     if (path === '/api/files' && body) { need(MIME.test(body.mime || ''), 'סוג הקובץ לא נתמך. אפשר תמונה, PDF, Excel או CSV.'); let u8; try { u8 = Uint8Array.from(atob(body.data), c => c.charCodeAt(0)); } catch { throw new Err('file', 'הקובץ פגום'); } need(u8.length && u8.length <= 1.3e6, 'הקובץ גדול מדי (עד 1.3MB)'); const id = uid('fil'); await db.batch([['INSERT INTO files(id,biz,name,mime,size,sha,data,by,at) VALUES(?,?,?,?,?,?,?,?,?)', [id, tx.biz, String(body.name || 'file').slice(0, 160), body.mime, u8.length, await auth.sha256(u8), body.data, a.id, tx.now]]]); return json({ id }); }
-    if (path.startsWith('/api/files/')) { const [f] = await db.all('SELECT * FROM files WHERE biz=? AND id=?', [tx.biz, path.slice(11)]); const r = f?.rec ? await tx.get(f.rec) : null; if (!f || !(f.rec ? r && view(a, r) : f.by === a.id)) throw new Err('missing', 'הקובץ לא נמצא', 404); return new Response(Uint8Array.from(atob(f.data), c => c.charCodeAt(0)), { headers: { 'content-type': f.mime, 'content-disposition': `${/^image\/(jpeg|png|webp)/.test(f.mime) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } }); }
+    if (path.startsWith('/api/files/')) { const [f] = await db.all('SELECT * FROM files WHERE biz=? AND id=?', [tx.biz, path.slice(11)]); const r = f?.rec ? await tx.get(f.rec) : null; if (!f || !(f.rec ? r && view(a, r) : f.by === a.id || (await db.all("SELECT kind,by FROM scans WHERE biz=? AND status='ok' AND instr(files,?)>0", [tx.biz, JSON.stringify(f.id)])).some(x => maySee(a, x)))) throw new Err('missing', 'הקובץ לא נמצא', 404); return new Response(Uint8Array.from(atob(f.data), c => c.charCodeAt(0)), { headers: { 'content-type': f.mime, 'content-disposition': `${/^image\/(jpeg|png|webp)/.test(f.mime) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } }); }
     throw new Err('missing', 'לא נמצא', 404);
   } catch (e) {
     if (e instanceof Err) return json({ error: { code: e.code, message: e.message, details: e.details } }, e.status);

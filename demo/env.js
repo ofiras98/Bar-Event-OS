@@ -15,5 +15,5 @@ export function openDb(SQL, bytes, onWrite = () => {}) {
   };
 }
 // Bump when the example data changes shape, so an old saved demo is not opened with new code.
-const KEY = 'db5'; const idb = f => new Promise((ok, no) => { const r = indexedDB.open('orchestra-demo', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onerror = () => no(r.error); r.onsuccess = () => { const q = f(r.result.transaction('s', 'readwrite').objectStore('s')); q.onsuccess = () => { ok(q.result); r.result.close(); }; q.onerror = () => no(q.error); }; });
+const KEY = 'db6'; const idb = f => new Promise((ok, no) => { const r = indexedDB.open('orchestra-demo', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onerror = () => no(r.error); r.onsuccess = () => { const q = f(r.result.transaction('s', 'readwrite').objectStore('s')); q.onsuccess = () => { ok(q.result); r.result.close(); }; q.onerror = () => no(q.error); }; });
 export const saved = { get: () => idb(s => s.get(KEY)).catch(() => null), put: v => idb(s => s.put(v, KEY)).catch(() => {}), clear: () => idb(s => s.delete(KEY)).catch(() => {}) };

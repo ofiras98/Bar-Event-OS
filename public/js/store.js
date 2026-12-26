@@ -13,8 +13,8 @@ export const can = (p, venue) => !!S.me && (S.me.perms.includes('*') || S.me.per
 export const canAny = (ps, v) => ps.some(p => can(p, v));
 export const pref = k => all('pref')[0]?.data[k];
 export class ApiError extends Error { constructor(e, status) { super(e.message); this.code = e.code; this.details = e.details; this.status = status; } }
-export async function api(method, path, body) {
-  let r; try { r = await fetch(path, { method, credentials: 'same-origin', signal: AbortSignal.timeout(30000), headers: body ? { 'content-type': 'application/json', 'x-orchestra': '1' } : {}, body: body && JSON.stringify(body) }); }
+export async function api(method, path, body, ms = 30000) {
+  let r; try { r = await fetch(path, { method, credentials: 'same-origin', signal: AbortSignal.timeout(ms), headers: body ? { 'content-type': 'application/json', 'x-orchestra': '1' } : {}, body: body && JSON.stringify(body) }); }
   catch { throw new ApiError({ code: 'network', message: 'אין חיבור לשרת כרגע' }, 0); }
   const o = await r.json().catch(() => ({ error: { code: 'network', message: 'השרת לא זמין כרגע' } })); if (!r.ok || o.error) throw new ApiError(o.error || { code: 'server', message: 'השרת לא זמין כרגע' }, r.status); return o;
 }

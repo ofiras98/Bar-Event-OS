@@ -4,4 +4,5 @@ import { cash } from './cash.js';
 import { trade } from './trade.js';
 import { admin } from './admin.js';
 import { prep } from './prep.js';
-export const COMMANDS = { ...org, ...events, ...cash, ...trade, ...prep, ...admin };
+import { scanCommands } from '../scan.js';
+export const COMMANDS = { ...org, ...events, ...cash, ...trade, ...prep, ...admin, ...scanCommands };

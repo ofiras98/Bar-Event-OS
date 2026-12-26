@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS scans(id TEXT PRIMARY KEY, biz TEXT NOT NULL, kind TEXT NOT NULL, files TEXT NOT NULL, sha TEXT NOT NULL, status TEXT NOT NULL, raw TEXT, err TEXT, paid INTEGER NOT NULL DEFAULT 1, tin INTEGER, tout INTEGER, rec TEXT, by TEXT NOT NULL, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS scans_state ON scans(biz, kind, status, at);
+CREATE INDEX IF NOT EXISTS scans_sha ON scans(biz, sha);
