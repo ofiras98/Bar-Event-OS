@@ -9,6 +9,7 @@
     "demo": "node --disable-warning=ExperimentalWarning scripts/seed.js",
     "deploy": "node scripts/deploy.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "qa": "node --disable-warning=ExperimentalWarning test/qa/fuzz.mjs && node --disable-warning=ExperimentalWarning test/qa/mutate.mjs && node --disable-warning=ExperimentalWarning test/qa/invariants.mjs && node --disable-warning=ExperimentalWarning test/qa/http.mjs",
     "restore": "node --disable-warning=ExperimentalWarning scripts/restore.js"
   }
 }

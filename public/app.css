@@ -76,3 +76,6 @@ dialog,dialog.wide{width:100vw;max-width:100vw;max-height:94dvh;margin:auto 0 0;
 table.cards thead{display:none}table.cards,table.cards tbody{display:block}table.cards tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}table.cards td{display:flex;justify-content:space-between;gap:14px;border:0;padding:3px 0;text-align:start;white-space:normal}table.cards td:before{content:attr(data-l);color:var(--ink2);font-size:13px;flex:none}table.cards td:first-child{font-size:16px;font-weight:600}table.cards td:first-child:before,table.cards td[data-l=""]:before{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.eq i{height:16px}}
 @media print{@page{margin:14mm}body{background:#fff;font-size:11pt}#app,#layer,#toasts,.toast{display:none!important}#print{display:block}#print table{page-break-inside:auto}#print tr{page-break-inside:avoid}.pagebreak{break-after:page}}
+
+/* links that stand alone are still a comfortable finger target */
+a.sm.nowrap,.li a.sm,main .card a[target=_blank]:not(.btn){display:inline-flex;align-items:center;min-height:32px}.month .ev{min-height:24px}

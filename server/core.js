@@ -12,11 +12,15 @@ export async function loadAccess(tx, account, mfa) {
   a.policy = member.rev + '.' + (role?.rev || 0) + '.' + business.rev;
   return a;
 }
+// Lists must be lists, without holes, before any command looks inside them.
+const LISTS = new Set(['lines', 'sections', 'stations', 'bars', 'venues', 'perms', 'drafts', 'matches', 'steps', 'goods', 'change', 'checklist', 'ratings', 'accounts', 'orderDays', 'deliveryDays', 'months', 'activities', 'zones', 'extra', 'deny', 'fields', 'partners', 'extras', 'rows', 'tasks']);
+function shape(o, depth = 0) { if (!o || typeof o !== 'object' || depth > 6) return; for (const [k, v] of Object.entries(o)) { if (LISTS.has(k) && v != null && v !== '' && !Array.isArray(v)) throw new Err('invalid', 'אחד השדות לא תקין', 400); if (Array.isArray(v)) { if (v.length > 5000 || v.some(x => x == null)) throw new Err('invalid', 'אחת השורות ריקה או לא תקינה', 400); } shape(v, depth + 1); } }
 export async function runCommand(db, session, body, { sleepMs = 6 } = {}) {
   const { requestId, businessId, type, payload = {}, actorId } = body || {};
   if (!requestId || typeof requestId !== 'string' || requestId.length > 80) throw new Err('request', 'חסר מזהה פעולה', 400);
   const cmd = Object.hasOwn(COMMANDS, type) ? COMMANDS[type] : null;
   if (!cmd) throw new Err('command', 'פעולה לא מוכרת', 400);
+  if (typeof businessId !== 'string' || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Err('invalid', 'הבקשה לא תקינה', 400); shape(payload);
   for (let i = 0; ; i++) {
     const tx = new Tx(db, businessId, null, new Date().toISOString(), type);
     const a = await loadAccess(tx, session.id, !!session.mfa);

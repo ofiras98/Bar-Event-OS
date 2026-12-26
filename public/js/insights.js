@@ -1,6 +1,6 @@
 // Everything here reads only what the server already allowed this member to see.
 import { S, all, by, nm, can, canAny, query } from './store.js';
-import { sum, ils, qty, addDays, monthOf, staffFor, Q, shiftSpan } from '/shared/calc.js';
+import { sum, ils, qty, addDays, monthOf, staffFor, Q, shiftSpan, allocMissing } from '/shared/calc.js';
 export const RANK = { blocking: 0, attention: 1, info: 2 };
 export const eventsOn = d => all('event', e => e.data.date === d && e.data.status !== 'cancelled').sort((a, b) => (a.data.start || '').localeCompare(b.data.start || ''));
 export const ACT = { show: 'הופעה', business: 'אירוע עסקי', private: 'אירוע פרטי', setup: 'הקמה', meeting: 'פגישה', workday: 'יום עבודה' };
@@ -15,6 +15,7 @@ export function alerts() {
   for (const r of all('receipt')) { if (r.data.lines.some(l => l.held > 0 && l.status === 'approved')) put('attention', 'סחורה בהסגר מחכה להכרעה', nm(r.parent), '#/receiving/' + r.id, r.id); else if (r.data.status !== 'approved' && can('receive.approve', r.venue)) put('attention', 'קליטה ממתינה לאישור', nm(r.parent), '#/receiving/' + r.id, r.id); }
   for (const r of all('order', r => ['sent', 'partial', 'approved'].includes(r.data.status))) if (r.data.delivery < t) put('attention', 'אספקה באיחור: ' + nm(r.parent), `הייתה אמורה להגיע ב־${r.data.delivery.split('-').reverse().slice(0, 2).join('.')}`, '#/buying/' + r.id, r.id);
   for (const r of all('order', r => r.data.status === 'waiting')) if (can('buy.approve', r.venue)) put('attention', 'הזמנה מחכה לאישור: ' + nm(r.parent), nm(r.venue), '#/buying/' + r.id, r.id);
+  for (const r of all('invoice', r => allocMissing(r.data))) if (can('invoice.edit')) put('attention', 'חסר מספר הקצאה: ' + nm(r.parent), `חשבונית ${r.data.number}. מע״מ שאי אפשר לקזז: ${ils(r.data.vat)}`, '#/invoices/' + r.id, r.id);
   for (const r of all('claim', r => ['open', 'sent'].includes(r.data.status))) if (can('claim.approve')) put(r.data.status === 'open' ? 'attention' : 'info', `דרישה מ${nm(r.parent)}: ${ils(r.data.amount - r.data.allocated)}`, r.data.why, '#/invoices/' + r.data.invoiceId, r.id);
   for (const r of all('barOpen', r => ['submitted', 'review'].includes(r.data.status))) if (can('bar.approve', r.venue)) put(r.data.status === 'review' ? 'blocking' : 'attention', (r.data.status === 'review' ? 'התוכנית השתנתה, צריך לבדוק שוב: ' : 'בר מחכה לאישור: ') + nm(r.data.barId), nm(r.parent), `#/event/${r.parent}/bars`, r.id);
   for (const r of all('fault', r => r.data.status !== 'closed')) put(r.data.repeat > 1 || r.data.severity === 'high' ? 'blocking' : 'attention', `${r.data.repeat > 1 ? `תקלה חוזרת (${r.data.repeat})` : 'תקלה'}: ${nm(r.parent)}`, r.data.text, '#/equipment/' + r.parent, r.id);

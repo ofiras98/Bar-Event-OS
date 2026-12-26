@@ -181,6 +181,13 @@ export function lineClaims({ billed, price, matched, agreed }) {
 }
 export const normDoc = s => String(s ?? '').normalize('NFKC').replace(/[^0-9A-Za-z\u0590-\u05ff]/g, '').replace(/^0+(?=.)/, '').toUpperCase();
 
+// ---- tax authority allocation number ----
+// A tax invoice above the threshold (before VAT) needs an allocation number, or the buyer cannot deduct its VAT.
+export const ALLOC_FROM = [['2026-06-01', 500000], ['2026-01-01', 1000000], ['2025-01-01', 2000000], ['2024-05-05', 2500000]];
+export function allocMissing(d) {
+  if (!d || d.kind === 'proforma' || !(d.vat > 0) || d.allocNo) return false;
+  const t = ALLOC_FROM.find(([from]) => d.date >= from); return !!t && d.net > t[1];
+}
 // ---- stock ----
 export function countedQty({ packs = 0, packUnits = 1, units = 0, openMl = 0, containerMl = 0, openFraction = 0 }) {
   const open = openMl ? (containerMl > 0 ? openMl / containerMl : NaN) : openFraction;

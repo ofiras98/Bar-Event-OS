@@ -1,5 +1,6 @@
 // Read-only business calculations. Every total keeps the list of source records it came from.
-import { sum, exVat, expenseFor, percentBoth, monthOf, addDays, addMonths, Q, recommend, weekday, qty as fq, capitalMonth, strengthOf, netUnit, compareOffers } from '../public/shared/calc.js';
+import { sum, exVat, expenseFor, percentBoth, monthOf, addDays, addMonths, Q, recommend, weekday, qty as fq, capitalMonth, strengthOf, netUnit, compareOffers, recipeUse } from '../public/shared/calc.js';
+import { need } from './tx.js';
 import { unitPrice, benefitBasis } from './commands/trade.js';
 import { menuOutlook } from './commands/prep.js';
 const NOPRICE = { has: () => false };
@@ -18,6 +19,25 @@ export async function stockState(tx, venue) {
   const lines = (await tx.db.all("SELECT json_extract(data,'$.productId') p, json_extract(data,'$.zone') z, max(json_extract(data,'$.date')) d FROM records WHERE biz=? AND type='stockLine' AND venue=? AND json_extract(data,'$.approvedAt') IS NOT NULL GROUP BY p, z", [tx.biz, venue]));
   const at = new Map([...last.map(r => [r.product + r.zone, r.d]), ...lines.map(r => [r.p + r.z, r.d])]); const m = new Map();
   for (const r of rows) { const k = r.product + '|' + r.zone, o = m.get(k) || { product: r.product, zone: r.zone, ok: 0, held: 0, countedAt: at.get(r.product + r.zone) || null }; o[r.bucket] = r.q; m.set(k, o); } return [...m.values()];
+}
+// What should have left the shelf according to sales, against what really left it, between two counts.
+export async function stockGap(tx, countId, showPrice, today) {
+  const c = await tx.must(countId, 'stockCount', 'הספירה'); need(c.data.status === 'approved', 'הספירה עוד לא אושרה');
+  const v = c.venue, lines = (await tx.list('stockLine', { parent: c.id })).filter(l => l.data.approvedAt), prods = new Map((await tx.list('product', { venue: v })).map(p => [p.id, p])), recs = (await tx.list('recipe', { venue: v }));
+  const moves = await tx.db.all("SELECT product, zone, kind, sum(qty) qty, bdate FROM moves WHERE biz=? AND venue=? AND bucket='ok' AND bdate<=? GROUP BY product, zone, kind, bdate", [tx.biz, v, c.data.date]), before = new Map((await tx.db.all("SELECT json_extract(data,'$.productId') p, max(json_extract(data,'$.date')) d FROM records WHERE biz=? AND type='stockLine' AND venue=? AND json_extract(data,'$.approvedAt') IS NOT NULL AND json_extract(data,'$.date')<? GROUP BY p", [tx.biz, v, c.data.date])).map(x => [x.p, x.d])), cost = showPrice ? await costs(tx, today) : null;
+  // A product is comparable only if every zone that holds it was counted now, and it was counted before.
+  const starts = new Map(), skipped = [];
+  for (const pid of new Set(lines.map(l => l.data.productId))) {
+    const mine = moves.filter(m => m.product === pid), zones = new Set(lines.filter(l => l.data.productId === pid).map(l => l.data.zone)), left = new Map(); for (const m of mine) left.set(m.zone, (left.get(m.zone) || 0) + m.qty);
+    const base = before.get(pid);
+    if (!base) skipped.push({ productId: pid, why: 'first' }); else if ([...left].some(([z, n]) => n && !zones.has(z))) skipped.push({ productId: pid, why: 'zones' }); else starts.set(pid, base);
+  }
+  const from = [...starts.values()].sort()[0] || c.data.date, sales = (await tx.list('sales', { venue: v, since: from, until: c.data.date })).filter(s => !s.data.void), use = new Map(), noRecipe = new Map(), history = new Map();
+  const linesOf = async ref => { if (history.has(ref)) return history.get(ref); const [id, ver] = ref.split('@'), now = recs.find(x => x.id === id); let d = now?.data; if (!d || String(d.version) !== ver) for (const row of await tx.db.all('SELECT data FROM record_versions WHERE biz=? AND id=?', [tx.biz, id])) { const o = JSON.parse(row.data); if (String(o.version) === ver) d = o; } history.set(ref, d || null); return d; };
+  for (const s of sales) for (const row of s.data.rows) { if (!row.recipe) { noRecipe.set(row.name, (noRecipe.get(row.name) || 0) + row.qty); continue; } const d = await linesOf(row.recipe); for (const l of d?.lines || []) if (starts.has(l.productId) && s.data.date > starts.get(l.productId)) use.set(l.productId, (use.get(l.productId) || 0) + Math.round((recipeUse(l) * row.qty) / (d.yield || 1))); }
+  const linked = new Set(recs.flatMap(x => x.data.lines.map(l => l.productId))), rows = [...starts].map(([productId, start]) => { const mine = moves.filter(m => m.product === productId && m.bdate > start), actual = -sum(mine.filter(m => ['count', 'reclass'].includes(m.kind)), m => m.qty), logged = -sum(mine.filter(m => ['waste', 'staff', 'gift', 'extra'].includes(m.kind)), m => m.qty), expected = use.get(productId) || 0, gap = actual - expected, unit = cost?.of(productId); return { productId, name: prods.get(productId)?.data.name, from: start, linked: linked.has(productId) || use.has(productId), expected, actual, logged, gap, ...(showPrice ? { value: unit == null ? null : Math.round((gap / Q) * unit) } : {}) }; });
+  rows.sort((a, b) => b.linked - a.linked || (b.value ?? 0) - (a.value ?? 0) || b.gap - a.gap);
+  return { venue: v, from, to: c.data.date, rows, skipped, noRecipe: [...noRecipe].map(([name, qty]) => ({ name, qty })).sort((a, b) => b.qty - a.qty), sales: sales.length };
 }
 export async function pnl(tx, { from, to, venue = null, company = null }, today) {
   const biz = await tx.get(tx.biz), vat = biz.data.vat, inScope = r => (!venue || r.venue === venue) && (!company || r.company === company), f = { since: from, until: to, ...(venue ? { venue } : {}) }, missing = [], upTo = to < today ? to : today;

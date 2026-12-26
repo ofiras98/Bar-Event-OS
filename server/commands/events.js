@@ -190,12 +190,13 @@ export const events = {
   },
   // ---- staffing ----
   async 'staff.save'(tx, p, a) {
+    const hoursOk = v => { const h = Number(v) || 0; need(h >= 0 && h <= 48, 'שעות העבודה צריכות להיות בין 0 ל־48'); return h; };
     const e = await tx.must(p.eventId, 'event', 'האירוע'); a.require('event.edit', { venue: e.venue });
     const id = 'staff_' + e.id, old = await tx.get(id); if (old) tx.expect(old, p.baseRev);
     const rateOk = a.has('pay.view', e.venue);
     const jobs = new Map((await tx.list('job')).map(j => [j.id, j])), prev = i => (old?.data.lines[i]?.role === str(p.lines[i].role, 60) ? old.data.lines[i].rate : null);
     // The cost comes from the position itself, so the same position always costs the same. Rows without a listed position keep a typed cost.
-    const ln = (p.lines || []).map((l, i) => { const job = l.jobId ? jobs.get(l.jobId) : null; need(!l.jobId || job, 'התפקיד לא נמצא ברשימה'); need(!l.barId || e.data.bars.some(b => b.barId === l.barId), 'הבר לא פעיל באירוע'); return { jobId: job?.id || null, role: job ? job.data.name : str(l.role, 60), barId: l.barId || null, qty: int(l.qty, 'כמות'), hours: Number(l.hours) || 0, arrive: time(l.arrive), rate: job ? job.data.rate : rateOk ? (l.rate == null || l.rate === '' ? null : int(l.rate, 'תעריף')) : prev(i) }; });
+    const ln = (p.lines || []).map((l, i) => { const job = l.jobId ? jobs.get(l.jobId) : null; need(!l.jobId || job, 'התפקיד לא נמצא ברשימה'); need(!l.barId || e.data.bars.some(b => b.barId === l.barId), 'הבר לא פעיל באירוע'); return { jobId: job?.id || null, role: job ? job.data.name : str(l.role, 60), barId: l.barId || null, qty: int(l.qty, 'כמות'), hours: hoursOk(l.hours), arrive: time(l.arrive), rate: job ? job.data.rate : rateOk ? (l.rate == null || l.rate === '' ? null : int(l.rate, 'תעריף')) : prev(i) }; });
     need(ln.every(l => l.role), 'לכל שורה צריך תפקיד');
     tx.put('staffPlan', id, { lines: ln, status: 'draft', version: (old?.data.version || 0) + 1, why: str(p.why, 500) }, { venue: e.venue, parent: e.id, prev: old });
     return { id };
